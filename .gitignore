@@ -1,0 +1,4 @@
+.DS_Store
+app/src/config/env.php
+app/src/uploads/properties/*
+!app/src/uploads/properties/.gitkeep
