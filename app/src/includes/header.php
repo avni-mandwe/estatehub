@@ -17,6 +17,8 @@ $navMenus = [
         ['key' => 'home',       'label' => 'Home',       'href' => base_url('index.php')],
         ['key' => 'search',     'label' => 'Search',     'href' => base_url('search.php')],
         ['key' => 'compare',    'label' => 'Compare',    'href' => base_url('compare.php')],
+        ['key' => 'how',        'label' => 'How it works', 'href' => base_url('how-it-works.php')],
+        ['key' => 'contact',    'label' => 'Contact',    'href' => base_url('contact.php')],
     ],
     'Client' => [
         ['key' => 'dashboard',  'label' => 'Dashboard',       'href' => base_url('client/dashboard.php')],
@@ -46,6 +48,10 @@ $navMenus = [
         ['key' => 'dashboard', 'label' => 'Dashboard',   'href' => base_url('admin/index.php')],
         ['key' => 'masters',   'label' => 'Master Data', 'href' => base_url('admin/cities.php')],
         ['key' => 'users',     'label' => 'Users',       'href' => base_url('admin/users.php')],
+        ['key' => 'properties','label' => 'Properties',  'href' => base_url('admin/properties.php')],
+        ['key' => 'commissions','label' => 'Commissions','href' => base_url('admin/commissions.php')],
+        ['key' => 'reports',   'label' => 'Reports',     'href' => base_url('admin/reports.php')],
+        ['key' => 'audit',     'label' => 'Audit Log',   'href' => base_url('admin/audit.php')],
         ['key' => 'search',    'label' => 'Marketplace', 'href' => base_url('search.php')],
     ],
 ];
@@ -83,9 +89,11 @@ $notifCount = (int) ($navNotifCount ?? 0);
             } catch (e) {}
         })();
     </script>
+    <link rel="icon" type="image/svg+xml" href="<?= e(base_url('assets/img/logo.svg')) ?>">
     <link rel="stylesheet" href="<?= e(base_url('assets/css/bootstrap.min.css')) ?>">
     <link rel="stylesheet" href="<?= e(base_url('assets/css/theme.css')) ?>">
     <?php if (!empty($extraHeadHtml)) { echo $extraHeadHtml; } ?>
+    <script src="<?= e(base_url('assets/js/jquery.min.js')) ?>"></script>
 </head>
 <body>
 <div class="eh-shell">

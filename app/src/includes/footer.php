@@ -3,6 +3,24 @@ declare(strict_types=1);
 
 $queuedFlashes = flash();
 ?>
+
+<footer class="eh-footer">
+    <div>
+        <strong>EstateHub</strong> &middot; Real Estate Management System
+    </div>
+    <nav class="eh-footer-links" aria-label="Footer links">
+        <a href="<?= e(base_url('search.php')) ?>">Search</a>
+        <a href="<?= e(base_url('how-it-works.php')) ?>">How it works</a>
+        <a href="<?= e(base_url('contact.php')) ?>">Contact</a>
+        <?php if (current_user() === null): ?>
+            <a href="<?= e(base_url('auth/login.php')) ?>">Login</a>
+        <?php endif; ?>
+    </nav>
+    <div class="small">
+        Minor Project &middot; Avni Mandwe and Bhavya Rathore
+    </div>
+</footer>
+
 </div><!-- /.eh-shell -->
 
 <div id="eh-toast-container" class="eh-toast-container" aria-live="polite"></div>

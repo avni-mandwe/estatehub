@@ -23,6 +23,7 @@
       // Ignore storage failures in restricted contexts
     }
     syncThemeButtons(next);
+    window.dispatchEvent(new CustomEvent('eh:themechange', { detail: { theme: next } }));
   }
 
   function syncThemeButtons(theme) {

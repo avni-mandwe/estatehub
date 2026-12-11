@@ -1,0 +1,17 @@
+# EstateHub Apache rules
+Options -Indexes
+
+<IfModule mod_php.c>
+    php_flag display_errors off
+    php_flag log_errors on
+</IfModule>
+
+ErrorDocument 403 /403.php
+ErrorDocument 404 /404.php
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Internal folders are never served directly.
+    RewriteRule ^(config|includes)(/|$) - [F,L]
+</IfModule>

@@ -147,10 +147,10 @@ UPDATE properties SET price = 15000000.00 WHERE property_id = 3;
 -- ---------------------------------------------------------------------
 -- deals through the stored procedure (deal + first payment + commission)
 -- Deal 1: Property 4, sale of 50,00,000 by agent 2 (2%)  -> commission 1,00,000
--- Deal 2: Property 6, rent  of 28,000 by agent 3 (2.5%)  -> commission 700
+-- Deal 2: Property 6, rent of 28,000 by agent 3 (2.5% of 11 months) -> commission 7,700
 -- ---------------------------------------------------------------------
 CALL sp_close_deal(4, 1, 2, 'Sale', 5000000.00, 1000000.00, 'Bank Transfer', 'Booking');
-CALL sp_close_deal(6, 2, 3, 'Rent',   28000.00,   28000.00, 'UPI',           'Rent');
+CALL sp_close_deal(6, 2, 3, 'Rent', 308000.00, 308000.00, 'UPI', 'Rent');
 
 -- a later instalment on deal 1 (trg_payment_limit allows it: 10,00,000 + 15,00,000 <= 50,00,000)
 INSERT INTO payments (deal_id, amount, payment_date, mode, payment_type)

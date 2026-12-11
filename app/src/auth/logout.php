@@ -3,9 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../includes/helpers.php';
 
-if (session_status() === PHP_SESSION_NONE) {
-    session_start();
-}
+eh_start_session();
 
 $_SESSION = [];
 
@@ -25,7 +23,7 @@ if (ini_get('session.use_cookies')) {
 session_destroy();
 
 // Start a fresh clean session solely to carry the sign-out toast
-session_start();
+eh_start_session();
 session_regenerate_id(true);
 flash('info', 'You have been signed out.');
 

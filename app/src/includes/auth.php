@@ -115,6 +115,7 @@ function render_forbidden_page(array $user, array $requiredRoles): never
     http_response_code(403);
     $pageTitle = '403 Access Denied';
     $activeNav = '';
+    $requestedUrl = (string) ($_SERVER['REQUEST_URI'] ?? '');
     require __DIR__ . '/header.php';
     ?>
     <div class="row justify-content-center py-4">
@@ -128,17 +129,28 @@ function render_forbidden_page(array $user, array $requiredRoles): never
                 </div>
                 <span class="eh-badge eh-badge-danger mb-2">HTTP 403 &middot; Forbidden</span>
                 <h1 class="h4 fw-semibold mb-2">Access Denied</h1>
-                <p class="small eh-muted mb-4">
+                <p class="small eh-muted mb-3">
                     You are currently signed in as <strong><?= e($user['role']) ?></strong> (<?= e($user['email']) ?>).
                     This page is restricted to: <strong><?= e(implode(', ', $requiredRoles)) ?></strong>.
                 </p>
-                <div class="d-flex flex-wrap justify-content-center gap-2">
+                <?php if ($requestedUrl !== ''): ?>
+                    <p class="small eh-muted mb-3">You asked for:</p>
+                    <p class="eh-panel small mb-4" style="word-break: break-all;"><?= e($requestedUrl) ?></p>
+                <?php endif; ?>
+                <div class="d-flex flex-wrap justify-content-center gap-2 mb-3">
                     <a href="<?= e(role_dashboard_url((string) $user['role'])) ?>" class="btn btn-primary">
-                        Go to <?= e($user['role']) ?> Dashboard
+                        Go to my dashboard
                     </a>
-                    <a href="<?= e(base_url('index.php')) ?>" class="btn btn-secondary">
-                        Back to Home
+                    <a href="<?= e(base_url('search.php')) ?>" class="btn btn-secondary">
+                        Search properties
                     </a>
+                </div>
+                <div class="small eh-muted">
+                    <a href="<?= e(base_url('auth/login.php')) ?>">Login</a>
+                    <span aria-hidden="true">&middot;</span>
+                    <a href="<?= e(base_url('how-it-works.php')) ?>">How it works</a>
+                    <span aria-hidden="true">&middot;</span>
+                    <a href="<?= e(base_url('contact.php')) ?>">Contact</a>
                 </div>
             </div>
         </div>

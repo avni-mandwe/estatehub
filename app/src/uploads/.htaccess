@@ -1,0 +1,11 @@
+# Block PHP execution inside the uploads folder.
+<FilesMatch "\.(?i:php|phtml|php3|php4|php5|php7|php8|phps|pht|shtml|cgi|pl)$">
+    Require all denied
+</FilesMatch>
+
+<IfModule mod_php.c>
+    php_flag engine off
+</IfModule>
+
+Options -ExecCGI -Indexes
+AddHandler cgi-script .php .phtml .php3 .php4 .php5 .php7 .php8 .phps .pht .shtml .cgi .pl

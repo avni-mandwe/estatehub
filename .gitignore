@@ -1,4 +1,14 @@
-.DS_Store
+# Local environment secrets
+.env
 app/src/config/env.php
+
+# User uploads (keep the folders and their security rules)
+app/src/uploads/*
+!app/src/uploads/.htaccess
+!app/src/uploads/properties/
 app/src/uploads/properties/*
 !app/src/uploads/properties/.gitkeep
+
+# Editor and system noise
+.DS_Store
+*.log

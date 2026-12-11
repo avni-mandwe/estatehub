@@ -394,3 +394,37 @@ Each phase ends with verification against the test cases (`TC01`–`TC12`) and t
 2. Build `admin/audit_log.php` displaying `trg_price_audit` history.
 3. Build `tools/explain_benchmark.php`, `tools/db_health.php`, and `tools/trigger_demo.php`; apply `05_indexes.sql` and capture `EXPLAIN` before/after metrics.
 4. Run full end-to-end verification across `TC01`–`TC12` and all 4 role portals.
+# EstateHub project rules (read before every task)
+
+## Stack
+PHP 8 + PDO prepared statements, MySQL 8, HTML5/CSS3/JavaScript, Bootstrap 5 (heavily customized), jQuery/AJAX, Chart.js, Leaflet + OpenStreetMap, Docker Compose. Vendor all libraries and the Poppins font into app/src/assets (offline). Only map tiles need internet.
+
+## Working rules (token saving)
+- Do NOT write a plan. Build directly.
+- Do NOT re-read files you already know. Do NOT take screenshots or open a browser.
+- Reuse what already exists: layout (includes/header.php, footer.php), theme.css, helpers.php, csrf.php, db_errors.php, auth.php. Inspect them, do not rewrite them.
+- Never edit db/init/01_schema.sql or db/init/02_seed.sql. Schema additions go into NEW numbered files (03_, 04_, 05_) and you apply them to the running database WITHOUT docker compose down -v.
+- Never write to audit_log from PHP (triggers do it). Never insert into deals or payments directly for closing a deal: use CALL sp_close_deal(?,?,?,?,?,?,?,?).
+- There is no pincodes table: pincode is a column of localities.
+- Property statuses: Pending, Available, Booked, Sold, Rented. UNIQUE(agent_id, visit_datetime) exists.
+- Security on every page: prepared statements, escaped output (e()), CSRF token on every POST and AJAX call, role guard, friendly_db_error() for database errors. Never expose owner phone or e-mail publicly.
+- After finishing, reply with a summary of 5 lines maximum.
+
+## Roles and demo logins (password for all: Password@123)
+admin@estatehub.test, owner1..3@estatehub.test, agent1..3@estatehub.test, client1..4@estatehub.test
+
+## Design system (reference image: docs/reference/dashboard.png)
+- Look: modern real-estate admin dashboard. Soft blue-grey page background (#EAF1FB), white rounded cards (radius 16-20px, very soft shadow), ONE blue accent (#1677FF), text #1B2430, muted #6B7686.
+- Top navigation bar inside a white rounded container; active tab is a filled blue pill; round icon buttons; avatar with name and role.
+- Properties page: map on the left, card grid in the middle, filter sidebar on the right. Cards: real photo, white 'For Sale' or 'For Rent' badge on the photo, title, address, small grey chips, bold blue price, heart button.
+- Font: Poppins only. No purple gradients, no emojis, no default Bootstrap look. Line icons only.
+- Fully responsive. Dark mode through CSS variables. 8px spacing scale.
+- Photos: use app/src/assets/img/seed/p01.jpg to p12.jpg. Never hotlink images.
+
+## Out of scope
+Online payment gateway, AI price prediction, chat, e-mail/SMS, mobile app.
+
+## Freedom clause
+You may add small extra features that improve the product if they follow these rules. List each one in docs/EXTRAS.md in one line.
+
+* **Visit cancellation note:** a Cancelled visit still blocks its slot, because the `uq_visit_agent_time` and `uq_visit_client_time` UNIQUE constraints do not ignore cancelled rows.

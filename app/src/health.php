@@ -1,6 +1,9 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__ . '/includes/auth.php';
+require_role('Admin');
+
 header('Content-Type: application/json; charset=utf-8');
 
 try {
@@ -65,6 +68,6 @@ try {
     http_response_code(500);
     echo json_encode([
         'status'  => 'error',
-        'message' => $e->getMessage(),
+        'message' => 'Health check failed. See the server log.',
     ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . PHP_EOL;
 }

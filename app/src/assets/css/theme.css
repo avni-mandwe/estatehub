@@ -412,6 +412,51 @@ a:hover {
   box-shadow: var(--eh-shadow-card-hover);
 }
 
+.eh-property-card.is-pin-target {
+  border-color: var(--eh-accent);
+  box-shadow: 0 0 0 3px var(--eh-accent-soft), var(--eh-shadow-card-hover);
+}
+
+/* Search results: CSS grid so 2-3 cards fit beside the map. */
+.eh-results-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 18px;
+}
+
+.eh-results-grid .eh-property-media {
+  aspect-ratio: 16 / 10;
+}
+
+.eh-results-grid .eh-property-card {
+  height: 100%;
+}
+
+/* Map container and tile fallback */
+.eh-map-wrap {
+  position: relative;
+}
+
+.eh-map-canvas {
+  height: 420px;
+  background-color: #e9edf1;
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.eh-map-notice {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: #e9edf1;
+  color: #6B7686;
+  font-size: 0.85rem;
+  border-radius: 12px;
+  pointer-events: none;
+}
+
 .eh-property-media {
   position: relative;
   border-radius: var(--eh-radius-media);
@@ -1369,4 +1414,114 @@ a:hover {
   .eh-hero-media {
     min-height: 280px;
   }
+}
+
+/* --------------------------------------------------------------------------
+   Loading skeletons for live search
+   -------------------------------------------------------------------------- */
+.eh-skeleton {
+  background: linear-gradient(90deg, var(--eh-chip-bg) 25%, var(--eh-panel) 37%, var(--eh-chip-bg) 63%);
+  background-size: 400% 100%;
+  animation: eh-shimmer 1.3s ease infinite;
+  border-radius: 8px;
+  min-height: 14px;
+}
+
+@keyframes eh-shimmer {
+  0% { background-position: 100% 50%; }
+  100% { background-position: 0 50%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eh-skeleton { animation: none; }
+}
+
+/* --------------------------------------------------------------------------
+   Compare bar and compare table
+   -------------------------------------------------------------------------- */
+.eh-compare-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  z-index: 1040;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  background-color: var(--eh-card);
+  border: 1px solid var(--eh-border);
+  border-radius: var(--eh-radius-pill);
+  box-shadow: var(--eh-shadow-popover);
+  padding: 10px 18px;
+  max-width: 92vw;
+}
+
+.eh-compare-table .eh-best {
+  background-color: var(--eh-accent-soft);
+  font-weight: 600;
+}
+
+@media (max-width: 575px) {
+  .eh-compare-bar { border-radius: 16px; padding: 10px 14px; }
+}
+
+/* --------------------------------------------------------------------------
+   Site footer
+   -------------------------------------------------------------------------- */
+.eh-footer {
+  margin-top: 28px;
+  padding: 16px 20px;
+  border-top: 1px solid var(--eh-border);
+  color: var(--eh-muted);
+  font-size: 0.82rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.eh-footer strong { color: var(--eh-text); }
+
+.eh-footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+}
+
+.eh-footer-links a {
+  color: var(--eh-muted);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.eh-footer-links a:hover,
+.eh-footer-links a:focus-visible {
+  color: var(--eh-accent);
+  text-decoration: underline;
+}
+
+.eh-chart-box {
+  position: relative;
+  height: 280px;
+}
+
+.eh-chart-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  min-height: 220px;
+  border: 1px dashed var(--eh-border);
+  border-radius: 12px;
+  color: var(--eh-muted);
+  font-size: 0.9rem;
+  background-color: var(--eh-panel);
+}
+
+@media print {
+  .eh-footer { display: none !important; }
 }

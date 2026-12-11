@@ -17,11 +17,18 @@ $error = '';
 if (is_post()) {
     require_csrf();
 
+    // Simple failed-login limit: 5 tries, then a 10 minute pause.
+    $failCount = (int) ($_SESSION['_login_fail_count'] ?? 0);
+    $failTime  = (int) ($_SESSION['_login_fail_time'] ?? 0);
+    $lockedOut = $failCount >= 5 && (time() - $failTime) < 600;
+
     $email    = strtolower(trim((string) ($_POST['email'] ?? '')));
     $password = (string) ($_POST['password'] ?? '');
     $next     = trim((string) ($_POST['next'] ?? ''));
 
-    if (!filter_var($email, FILTER_VALIDATE_EMAIL) || $password === '') {
+    if ($lockedOut) {
+        $error = 'Too many failed sign-in attempts. Please wait 10 minutes and try again.';
+    } elseif (!filter_var($email, FILTER_VALIDATE_EMAIL) || $password === '') {
         $error = 'Please enter both a valid email address and your password.';
     } else {
         $stmt = $pdo->prepare(
@@ -34,6 +41,7 @@ if (is_post()) {
         $userRow = $stmt->fetch();
 
         if ($userRow && password_verify($password, (string) $userRow['password_hash'])) {
+            unset($_SESSION['_login_fail_count'], $_SESSION['_login_fail_time']);
             $sessionUser = establish_user_session($userRow, $pdo);
             flash('success', 'Welcome back, ' . $sessionUser['name'] . '.');
 
@@ -44,6 +52,8 @@ if (is_post()) {
 
             redirect(role_dashboard_url($sessionUser['role']));
         } else {
+            $_SESSION['_login_fail_count'] = $failCount + 1;
+            $_SESSION['_login_fail_time']  = time();
             $error = 'Invalid email or password.';
         }
     }
