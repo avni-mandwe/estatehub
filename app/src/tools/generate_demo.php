@@ -15,15 +15,279 @@ if (PHP_SAPI !== 'cli') {
     exit('This script runs from the command line only.');
 }
 
+require_once __DIR__ . '/../includes/notifications.php';
+
 /** @var PDO $pdo */
 $pdo = require __DIR__ . '/../config/db.php';
+
+/**
+ * Add the rows that show the notification, commission, payout and booking
+ * features. Every insert/update checks for an existing marker first, so the
+ * whole demo generator can run again without making duplicates.
+ */
+function demo_feature_data(PDO $pdo): void
+{
+    $adminUserId = (int) $pdo->query("SELECT user_id FROM users WHERE role = 'Admin' ORDER BY user_id LIMIT 1")->fetchColumn();
+    $agentRow = $pdo->query(
+        "SELECT a.agent_id, a.user_id FROM agents a JOIN users u ON u.user_id = a.user_id
+          WHERE u.email = 'agent1@estatehub.test' LIMIT 1"
+    )->fetch();
+    $ownerRow = $pdo->query(
+        "SELECT o.owner_id, o.user_id FROM owners o JOIN users u ON u.user_id = o.user_id
+          WHERE u.email = 'owner1@estatehub.test' LIMIT 1"
+    )->fetch();
+    $clientRow = $pdo->query(
+        "SELECT c.client_id, c.user_id FROM clients c JOIN users u ON u.user_id = c.user_id
+          WHERE u.email = 'client1@estatehub.test' LIMIT 1"
+    )->fetch();
+
+    if ($agentRow === false || $ownerRow === false || $clientRow === false) {
+        fwrite(STDERR, "Feature demo rows skipped: demo accounts are missing.\n");
+        return;
+    }
+
+    $agentId = (int) $agentRow['agent_id'];
+    $agentUserId = (int) $agentRow['user_id'];
+    $ownerId = (int) $ownerRow['owner_id'];
+    $ownerUserId = (int) $ownerRow['user_id'];
+    $clientId = (int) $clientRow['client_id'];
+    $clientUserId = (int) $clientRow['user_id'];
+
+    $favoriteStmt = $pdo->prepare('INSERT IGNORE INTO favorites (client_id, property_id) VALUES (?, ?)');
+    $dealCheck = $pdo->prepare('SELECT COUNT(*) FROM deals WHERE property_id = ?');
+    $propertyStmt = $pdo->prepare(
+        'SELECT property_id, owner_id, agent_id, listing_type, price, status
+           FROM properties WHERE property_id = ? LIMIT 1'
+    );
+    $rateStmt = $pdo->prepare('UPDATE properties SET agreed_commission_rate = ? WHERE property_id = ?');
+    $call = $pdo->prepare('CALL sp_close_deal(?, ?, ?, ?, ?, ?, ?, ?)');
+
+    // Three favorites go through a real deal. One rent and two sale deals
+    // keep the owner and commission rows realistic.
+    $dealTargets = [[3, 3.75], [8, 4.25], [2, 1.75]];
+    foreach ($dealTargets as [$propertyId, $agreedRate]) {
+        $favoriteStmt->execute([$clientId, $propertyId]);
+        $propertyStmt->execute([$propertyId]);
+        $property = $propertyStmt->fetch();
+        if ($property === false) {
+            continue;
+        }
+
+        $rateStmt->execute([$agreedRate, $propertyId]);
+        if ((int) $property['agent_id'] <= 0 || $property['status'] !== 'Available') {
+            continue;
+        }
+        $dealCheck->execute([$propertyId]);
+        if ((int) $dealCheck->fetchColumn() > 0) {
+            continue;
+        }
+
+        $amount = $property['listing_type'] === 'Rent'
+            ? round((float) $property['price'] * 11, 2)
+            : (float) $property['price'];
+        $firstPayment = round($amount * 0.20, 2);
+
+        try {
+            $call->execute([
+                $propertyId,
+                $clientId,
+                (int) $property['agent_id'],
+                $property['listing_type'],
+                $amount,
+                $firstPayment,
+                'Bank Transfer',
+                $property['listing_type'] === 'Rent' ? 'Rent' : 'Booking',
+            ]);
+            $call->closeCursor();
+        } catch (Throwable $e) {
+            fwrite(STDERR, 'Deal skipped for property ' . $propertyId . ': ' . $e->getMessage() . "\n");
+        }
+    }
+
+    // Price drop on a favorite. The status/price trigger sends the notice.
+    $favoriteStmt->execute([$clientId, 1]);
+    $priceNotice = $pdo->prepare(
+        "SELECT COUNT(*) FROM notifications n
+           JOIN clients c ON c.user_id = n.user_id
+          WHERE c.client_id = ? AND n.title = 'Price dropped' AND n.link = 'property.php?id=1'"
+    );
+    $priceNotice->execute([$clientId]);
+    if ((int) $priceNotice->fetchColumn() === 0) {
+        $pdo->prepare('UPDATE properties SET price = ROUND(price * 0.94, 2) WHERE property_id = 1')
+            ->execute();
+    }
+
+    // Two agent-listed properties: one confirmed by the owner, one waiting.
+    $listingCheck = $pdo->prepare('SELECT property_id FROM properties WHERE title = ? LIMIT 1');
+    $listingInsert = $pdo->prepare(
+        "INSERT INTO properties
+            (owner_id, agent_id, listed_by_user_id, owner_confirmed, type_id, locality_id,
+             title, description, area_sqft, bedrooms, price, agreed_commission_rate,
+             listing_type, status, latitude, longitude)
+         VALUES (?, ?, ?, ?, 1, 1, ?, ?, 1200, 3, ?, ?, 'Sale', 'Pending', 22.7533, 75.8937)"
+    );
+    $imageInsert = $pdo->prepare(
+        'INSERT INTO property_images (property_id, file_name, file_path, is_cover) VALUES (?, ?, ?, 1)'
+    );
+    $listingDefs = [
+        ['Demo: agent listed and owner confirmed', 1, 6200000.00, 2.75],
+        ['Demo: agent listed, waiting for owner', 0, 5400000.00, 3.50],
+    ];
+    foreach ($listingDefs as [$title, $confirmed, $price, $rate]) {
+        $listingCheck->execute([$title]);
+        if ((int) $listingCheck->fetchColumn() > 0) {
+            continue;
+        }
+        $listingInsert->execute([
+            $ownerId, $agentId, $agentUserId, $confirmed,
+            $title, 'Demo listing created by an agent for the owner.',
+            $price, $rate,
+        ]);
+        $newPropertyId = (int) $pdo->lastInsertId();
+        $imageInsert->execute([$newPropertyId, 'p01.jpg', 'assets/img/seed/p01.jpg']);
+
+        $noticeCheck = $pdo->prepare('SELECT COUNT(*) FROM notifications WHERE user_id = ? AND title = ? AND link = ?');
+        $noticeCheck->execute([$ownerUserId, 'Property listed for you', 'owner/properties.php']);
+        if ((int) $noticeCheck->fetchColumn() === 0) {
+            $pdo->prepare(
+                "INSERT INTO notifications (user_id, type, title, message, link)
+                 VALUES (?, 'status', 'Property listed for you', ?, 'owner/properties.php')"
+            )->execute([$ownerUserId, 'Agent1 listed a property for you: ' . $title]);
+        }
+    }
+
+    // Visits booked by Admin, Owner and Agent. Use free future slots.
+    $slotProperty = $pdo->query(
+        "SELECT property_id, agent_id, owner_id FROM properties
+          WHERE status = 'Available' AND agent_id IS NOT NULL
+          ORDER BY property_id LIMIT 1"
+    )->fetch();
+    if ($slotProperty !== false) {
+        $slotPropertyId = (int) $slotProperty['property_id'];
+        $slotAgentId = (int) $slotProperty['agent_id'];
+        $slotOwnerUserId = (int) $pdo->query(
+            'SELECT u.user_id FROM owners o JOIN users u ON u.user_id = o.user_id WHERE o.owner_id = ' . (int) $slotProperty['owner_id']
+        )->fetchColumn();
+
+        $adminPreferred = strtotime('tomorrow 08:00');
+        if ($adminPreferred - time() > 24 * 3600) {
+            $adminPreferred = strtotime('today 18:00');
+        }
+        if ($adminPreferred <= time()) {
+            $adminPreferred = time() + 3600;
+        }
+
+        $roleBookings = [
+            ['Admin', $adminUserId, 'client1@estatehub.test', $adminPreferred],
+            ['Owner', $ownerUserId, 'client2@estatehub.test', strtotime('+2 days 11:00')],
+            ['Agent', $agentUserId, 'client3@estatehub.test', strtotime('+3 days 12:00')],
+        ];
+        $bookedCheck = $pdo->prepare(
+            "SELECT COUNT(*) FROM site_visits
+              WHERE booked_by_role = ? AND property_id = ? AND status = 'Scheduled' AND visit_datetime > NOW()"
+        );
+        $slotCheck = $pdo->prepare(
+            'SELECT COUNT(*) FROM site_visits WHERE (agent_id = ? AND visit_datetime = ?) OR (client_id = ? AND visit_datetime = ?)'
+        );
+        $clientIdStmt = $pdo->prepare('SELECT client_id FROM clients cl JOIN users u ON u.user_id = cl.user_id WHERE u.email = ? LIMIT 1');
+        $visitInsert = $pdo->prepare(
+            "INSERT INTO site_visits (property_id, client_id, agent_id, visit_datetime, status, booked_by_user_id, booked_by_role)
+             VALUES (?, ?, ?, ?, 'Scheduled', ?, ?)"
+        );
+        foreach ($roleBookings as [$bookedRole, $bookedBy, $clientEmail, $preferredTime]) {
+            $bookedCheck->execute([$bookedRole, $slotPropertyId]);
+            if ((int) $bookedCheck->fetchColumn() > 0) {
+                continue;
+            }
+            $clientIdStmt->execute([$clientEmail]);
+            $visitClientId = (int) $clientIdStmt->fetchColumn();
+            if ($visitClientId <= 0) {
+                continue;
+            }
+
+            $when = $preferredTime;
+            $placed = false;
+            for ($attempt = 0; $attempt < 6; $attempt++) {
+                $datetime = date('Y-m-d H:i:s', $when);
+                $slotCheck->execute([$slotAgentId, $datetime, $visitClientId, $datetime]);
+                if ((int) $slotCheck->fetchColumn() === 0) {
+                    $visitInsert->execute([
+                        $slotPropertyId, $visitClientId, $slotAgentId,
+                        $datetime, $bookedBy, $bookedRole,
+                    ]);
+                    $placed = true;
+                    break;
+                }
+                $when += 3600;
+            }
+            if (!$placed) {
+                fwrite(STDERR, 'Visit skipped for role ' . $bookedRole . ": no free slot.\n");
+            }
+        }
+
+    }
+
+    // Payouts: release the property 3 payout and leave another Pending.
+    $paidPayoutStmt = $pdo->prepare(
+        'SELECT op.payout_id FROM owner_payouts op JOIN deals d ON d.deal_id = op.deal_id
+          WHERE d.property_id = 3 LIMIT 1'
+    );
+    $paidPayoutStmt->execute();
+    $paidPayoutId = (int) $paidPayoutStmt->fetchColumn();
+    if ($paidPayoutId > 0) {
+        $pdo->prepare("UPDATE owner_payouts SET status = 'Paid', paid_on = CURDATE() WHERE payout_id = ? AND status = 'Pending'")
+            ->execute([$paidPayoutId]);
+        $paidCommissionStmt = $pdo->prepare(
+            'SELECT c.commission_id FROM commissions c JOIN deals d ON d.deal_id = c.deal_id
+              WHERE d.property_id = 3 LIMIT 1'
+        );
+        $paidCommissionStmt->execute();
+        $paidCommissionId = (int) $paidCommissionStmt->fetchColumn();
+        if ($paidCommissionId > 0) {
+            $pdo->prepare("UPDATE commissions SET paid_status = 'Paid', payment_ref = 'DEMO-AGREED-RATE' WHERE commission_id = ? AND paid_status = 'Pending'")
+                ->execute([$paidCommissionId]);
+        }
+    }
+
+    // Guarantee at least one notification for every role.
+    $roleNotices = [
+        [$adminUserId, 'Admin', 'admin/properties.php'],
+        [$agentUserId, 'Agent', 'agent/commissions.php'],
+        [$ownerUserId, 'Owner', 'owner/payouts.php'],
+        [$clientUserId, 'Client', 'client/favorites.php'],
+    ];
+    $noticeCheck = $pdo->prepare('SELECT COUNT(*) FROM notifications WHERE user_id = ? AND title = ?');
+    foreach ($roleNotices as [$userId, $roleLabel, $link]) {
+        if ($userId <= 0) {
+            continue;
+        }
+        $noticeCheck->execute([$userId, 'Demo data ready']);
+        if ((int) $noticeCheck->fetchColumn() === 0) {
+            $pdo->prepare(
+                "INSERT INTO notifications (user_id, type, title, message, link)
+                 VALUES (?, 'status', 'Demo data ready', ?, ?)"
+            )->execute([$userId, 'Demo notifications for the ' . $roleLabel . ' role are ready.', $link]);
+        }
+    }
+
+    try {
+        $created = notifications_send_visit_reminders($pdo);
+        if ($created > 0) {
+            echo "Visit reminders created: {$created}\n";
+        }
+    } catch (Throwable $e) {
+        fwrite(STDERR, 'Visit reminders skipped: ' . $e->getMessage() . "\n");
+    }
+}
 
 mt_srand(20261211);
 
 $check = $pdo->prepare('SELECT COUNT(*) FROM users WHERE email = ?');
 $check->execute(['agent4@estatehub.test']);
 if ((int) $check->fetchColumn() > 0) {
-    echo "Demo data already generated. Nothing to do.\n";
+    echo "Base demo data already exists. Ensuring feature demo rows.\n";
+    demo_feature_data($pdo);
+    echo "Feature demo rows are ready.\n";
     exit(0);
 }
 
@@ -345,6 +609,9 @@ try {
         echo str_pad($table, 18) . $pdo->query("SELECT COUNT(*) FROM {$table}")->fetchColumn() . "\n";
     }
     echo "Deals closed: {$dealsMade}\n";
+
+    demo_feature_data($pdo);
+    echo "Feature demo rows are ready.\n";
 } catch (Throwable $e) {
     if ($pdo->inTransaction()) {
         $pdo->rollBack();

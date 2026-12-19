@@ -425,8 +425,8 @@ $(function () {
         var city = $('#filterCity').val();
         var sel = $('#filterLocality');
         sel.html('<option value="">All Localities</option>');
-        if (!city) return;
-        $.getJSON(localUrl, { action: 'localities', city_id: city })
+        if (!city) return $.Deferred().resolve().promise();
+        return $.getJSON(localUrl, { action: 'localities', city_id: city })
             .done(function (data) {
                 (data.items || []).forEach(function (item) {
                     sel.append($('<option>').val(item.value).text(item.label));
@@ -530,8 +530,11 @@ $(function () {
 
     initMap();
     renderCompareBar();
-    if ($('#filterCity').val()) { loadLocalities($('#filterLocality').data('selected')); }
-    load(1, false);
+    if ($('#filterCity').val()) {
+        loadLocalities($('#filterLocality').data('selected')).always(function () { load(1, false); });
+    } else {
+        load(1, false);
+    }
 });
 </script>
 HTML;

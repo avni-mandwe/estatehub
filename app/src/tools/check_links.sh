@@ -177,29 +177,34 @@ fi
 
 run_role "Client" "client1@estatehub.test" "client/dashboard.php" \
     "/client/dashboard.php" "/client/favorites.php" "/client/inquiries.php" \
-    "/client/visits.php" "/client/deals_payments.php" "/index.php" "/search.php" \
-    "/compare.php" "/how-it-works.php" "/contact.php" "/auth/profile.php"
+    "/client/visits.php" "/client/deals_payments.php" "/notifications.php" \
+    "/index.php" "/search.php" "/compare.php" "/how-it-works.php" "/contact.php" \
+    "/auth/profile.php"
 
 run_role "Owner" "owner1@estatehub.test" "owner/dashboard.php" \
     "/owner/dashboard.php" "/owner/properties.php" "/owner/property_form.php" \
-    "/owner/inquiries.php" "/owner/deals_payments.php" "/owner/deals.php" \
-    "/index.php" "/search.php" "/compare.php" "/how-it-works.php" "/contact.php" \
-    "/auth/profile.php"
+    "/owner/inquiries.php" "/owner/visits.php" "/owner/deals_payments.php" \
+    "/owner/deals.php" "/owner/payouts.php" "/visits/book.php" \
+    "/notifications.php" "/index.php" "/search.php" "/compare.php" \
+    "/how-it-works.php" "/contact.php" "/auth/profile.php"
 
 run_role "Agent" "agent1@estatehub.test" "agent/dashboard.php" \
-    "/agent/dashboard.php" "/agent/properties.php" "/agent/property_form.php" \
-    "/agent/inquiries.php" "/agent/visits.php" "/agent/deals.php" \
-    "/agent/deal_new.php" "/agent/payments.php" "/agent/commissions.php" \
-    "/index.php" "/search.php" "/compare.php" "/how-it-works.php" "/contact.php" \
-    "/auth/profile.php"
+    "/agent/dashboard.php" "/agent/properties.php" "/agent/property_new.php" \
+    "/agent/property_form.php" "/agent/inquiries.php" "/agent/visits.php" \
+    "/agent/deals.php" "/agent/deal_new.php" "/agent/payments.php" \
+    "/agent/commissions.php" "/visits/book.php" "/notifications.php" \
+    "/index.php" "/search.php" "/compare.php" "/how-it-works.php" \
+    "/contact.php" "/auth/profile.php"
 
 run_role "Admin" "admin@estatehub.test" "admin/index.php" \
     "/admin/index.php" "/admin/dashboard.php" "/admin/properties.php" \
+    "/admin/visits.php" "/admin/export_properties.php" \
     "/admin/commissions.php" "/admin/reports.php" "/admin/audit.php" \
     "/admin/leaderboard.php" "/admin/users.php" "/admin/cities.php" \
     "/admin/pincodes.php" "/admin/localities.php" "/admin/property_types.php" \
-    "/admin/amenities.php" "/search.php" "/compare.php" "/how-it-works.php" \
-    "/contact.php" "/auth/profile.php"
+    "/admin/amenities.php" "/visits/book.php" "/notifications.php" \
+    "/property.php?id=1&print=1" "/search.php" "/compare.php" \
+    "/how-it-works.php" "/contact.php" "/auth/profile.php"
 
 # ---------------------------------------------------------------------------
 # Error pages

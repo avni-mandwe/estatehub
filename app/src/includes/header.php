@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/helpers.php';
 require_once __DIR__ . '/csrf.php';
+require_once __DIR__ . '/notifications.php';
 
 $pageTitle  = $pageTitle ?? 'EstateHub';
 $activeNav  = $activeNav ?? '';
@@ -33,7 +34,9 @@ $navMenus = [
         ['key' => 'properties', 'label' => 'My Properties',   'href' => base_url('owner/properties.php')],
         ['key' => 'browse',     'label' => 'Marketplace',     'href' => base_url('index.php')],
         ['key' => 'inquiries',  'label' => 'Inquiries',       'href' => base_url('owner/inquiries.php')],
+        ['key' => 'visits',     'label' => 'Visits',          'href' => base_url('owner/visits.php')],
         ['key' => 'deals',      'label' => 'Deals & Payments','href' => base_url('owner/deals_payments.php')],
+        ['key' => 'payouts',    'label' => 'Payouts',         'href' => base_url('owner/payouts.php')],
     ],
     'Agent' => [
         ['key' => 'dashboard',   'label' => 'Dashboard',   'href' => base_url('agent/dashboard.php')],
@@ -49,6 +52,7 @@ $navMenus = [
         ['key' => 'masters',   'label' => 'Master Data', 'href' => base_url('admin/cities.php')],
         ['key' => 'users',     'label' => 'Users',       'href' => base_url('admin/users.php')],
         ['key' => 'properties','label' => 'Properties',  'href' => base_url('admin/properties.php')],
+        ['key' => 'visits',    'label' => 'Visits',      'href' => base_url('admin/visits.php')],
         ['key' => 'commissions','label' => 'Commissions','href' => base_url('admin/commissions.php')],
         ['key' => 'reports',   'label' => 'Reports',     'href' => base_url('admin/reports.php')],
         ['key' => 'audit',     'label' => 'Audit Log',   'href' => base_url('admin/audit.php')],
@@ -70,7 +74,21 @@ foreach (preg_split('/\s+/', trim((string) $displayName)) ?: [] as $part) {
     }
 }
 $initials = $initials !== '' ? $initials : 'EH';
-$notifCount = (int) ($navNotifCount ?? 0);
+
+$notifItems = [];
+$notifCount = 0;
+$notifReady  = false;
+if ($user !== null) {
+    try {
+        $notifPdo = ($pdo ?? null) instanceof PDO ? $pdo : eh_db();
+        notifications_maybe_run_daily_reminders($notifPdo);
+        $notifCount = notifications_unread_count($notifPdo, (int) $user['user_id']);
+        $notifItems = notifications_latest($notifPdo, (int) $user['user_id'], 6);
+        $notifReady = true;
+    } catch (Throwable $e) {
+        $notifReady = false;
+    }
+}
 ?>
 <!DOCTYPE html>
 <html lang="en" data-theme="light">
@@ -94,6 +112,7 @@ $notifCount = (int) ($navNotifCount ?? 0);
     <link rel="stylesheet" href="<?= e(base_url('assets/css/theme.css')) ?>">
     <?php if (!empty($extraHeadHtml)) { echo $extraHeadHtml; } ?>
     <script src="<?= e(base_url('assets/js/jquery.min.js')) ?>"></script>
+    <script src="<?= e(base_url('assets/js/notifications.js')) ?>" defer></script>
 </head>
 <body>
 <div class="eh-shell">
@@ -148,22 +167,56 @@ $notifCount = (int) ($navNotifCount ?? 0);
                 </span>
             </button>
 
-            <div class="dropdown">
-                <button type="button" class="eh-icon-btn" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Notifications">
+            <div class="dropdown" data-notif-root data-notif-api="<?= e(base_url('api/notifications.php')) ?>">
+                <button type="button" class="eh-icon-btn eh-notif-btn" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Notifications">
                     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
                         <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
                     </svg>
-                    <?php if ($notifCount > 0 || $user !== null): ?>
-                        <span class="eh-dot-badge"></span>
+                    <?php if ($user !== null): ?>
+                        <span class="eh-notif-badge" data-notif-badge<?= $notifCount > 0 ? '' : ' hidden' ?>><?= (int) $notifCount ?></span>
                     <?php endif; ?>
                 </button>
-                <div class="dropdown-menu dropdown-menu-end p-2" style="min-width: 240px;">
-                    <div class="px-2 py-1 fw-semibold small">Activity</div>
-                    <div class="dropdown-divider"></div>
-                    <div class="px-2 py-2 small eh-muted">
-                        <?= $user ? 'Signed in as ' . e($user['role']) . '. Check your role portal for live updates.' : 'Sign in to view visits, inquiries, and deal updates.' ?>
+                <div class="dropdown-menu dropdown-menu-end eh-notif-menu p-0">
+                    <div class="eh-notif-head">
+                        <span>Notifications</span>
+                        <?php if ($user !== null): ?>
+                            <button type="button" class="eh-notif-linkbtn" data-notif-read-all>Mark all read</button>
+                        <?php endif; ?>
                     </div>
+
+                    <?php if ($user === null): ?>
+                        <div class="px-3 py-3 small eh-muted">
+                            <a href="<?= e(base_url('auth/login.php')) ?>" class="fw-semibold">Sign in</a> to view visits, inquiries, and deal updates.
+                        </div>
+                    <?php elseif (!$notifReady): ?>
+                        <div class="px-3 py-3 small eh-muted">Notifications are unavailable right now.</div>
+                    <?php elseif ($notifItems === []): ?>
+                        <div class="px-3 py-3 small eh-muted">No notifications yet.</div>
+                    <?php else: ?>
+                        <div class="eh-notif-list">
+                            <?php foreach ($notifItems as $item): ?>
+                                <?php $itemLink = (string) ($item['link'] ?? ''); ?>
+                                <a class="eh-notif-item<?= (int) $item['is_read'] === 0 ? ' is-unread' : '' ?>"
+                                   href="<?= e($itemLink !== '' ? base_url($itemLink) : base_url('notifications.php')) ?>"
+                                   data-notif-id="<?= (int) $item['notification_id'] ?>">
+                                    <span class="eh-notif-icon"><?= notification_icon((string) $item['type']) ?></span>
+                                    <span class="eh-notif-text">
+                                        <span class="eh-notif-item-title"><?= e($item['title']) ?></span>
+                                        <span class="eh-notif-item-msg"><?= e($item['message']) ?></span>
+                                        <span class="eh-notif-meta"><?= e(notification_relative_time((string) $item['created_at'])) ?></span>
+                                    </span>
+                                    <?php if ((int) $item['is_read'] === 0): ?>
+                                        <span class="eh-notif-dot" aria-label="Unread"></span>
+                                    <?php endif; ?>
+                                </a>
+                            <?php endforeach; ?>
+                        </div>
+                    <?php endif; ?>
+
+                    <?php if ($user !== null): ?>
+                        <a class="eh-notif-all" href="<?= e(base_url('notifications.php')) ?>">View all notifications</a>
+                    <?php endif; ?>
                 </div>
             </div>
 

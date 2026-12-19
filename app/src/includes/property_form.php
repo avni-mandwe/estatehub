@@ -4,8 +4,9 @@ declare(strict_types=1);
 require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/db_errors.php';
 require_once __DIR__ . '/property_upload.php';
+require_once __DIR__ . '/notifications.php';
 
-$user = require_role(['Owner', 'Agent']);
+$user = require_role(['Owner', 'Agent', 'Admin']);
 $role = (string) $user['role'];
 
 /** @var PDO $pdo */
@@ -16,13 +17,38 @@ $isEdit       = $propertyId > 0;
 $redirectList = base_url(strtolower($role) . '/properties.php');
 $errors       = [];
 
+$onBehalf          = !$isEdit && in_array($role, ['Agent', 'Admin'], true)
+    && (string) ($_GET['on_behalf'] ?? '') === '1';
+$onBehalfOwnerId   = $onBehalf ? max(0, (int) ($_GET['owner_id'] ?? 0)) : 0;
+$onBehalfOwner     = null;
+$onBehalfCredentials = null;
+
+if ($onBehalf) {
+    $ownerStmt = $pdo->prepare(
+        'SELECT o.owner_id, u.name, u.email, u.phone, o.address
+           FROM owners o JOIN users u ON u.user_id = o.user_id
+          WHERE o.owner_id = ? LIMIT 1'
+    );
+    $ownerStmt->execute([$onBehalfOwnerId]);
+    $onBehalfOwner = $ownerStmt->fetch();
+    if ($onBehalfOwner === false) {
+        flash('danger', 'Choose an owner first.');
+        redirect(base_url('agent/property_new.php'));
+    }
+    if (isset($_SESSION['_on_behalf_credentials'])
+        && (int) ($_SESSION['_on_behalf_credentials']['owner_id'] ?? 0) === $onBehalfOwnerId) {
+        $onBehalfCredentials = $_SESSION['_on_behalf_credentials'];
+        unset($_SESSION['_on_behalf_credentials']);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Load the property being edited (and prove it belongs to this user)
 // ---------------------------------------------------------------------------
 $existingImages = [];
 $form = [
     'property_id'  => $propertyId,
-    'owner_id'     => (int) ($user['owner_id'] ?? 0),
+    'owner_id'     => $onBehalf ? $onBehalfOwnerId : (int) ($user['owner_id'] ?? 0),
     'type_id'      => 0,
     'city_id'      => 0,
     'pincode'      => '',
@@ -32,6 +58,7 @@ $form = [
     'area_sqft'    => '',
     'bedrooms'     => 0,
     'price'        => '',
+    'agreed_commission_rate' => '',
     'listing_type' => 'Sale',
     'latitude'     => '',
     'longitude'    => '',
@@ -50,7 +77,8 @@ if ($isEdit) {
     $row = $stmt->fetch();
 
     $allowed = $row !== false && (
-        ($role === 'Owner' && (int) $row['owner_id'] === (int) ($user['owner_id'] ?? 0))
+        $role === 'Admin'
+        || ($role === 'Owner' && (int) $row['owner_id'] === (int) ($user['owner_id'] ?? 0))
         || ($role === 'Agent' && (int) $row['agent_id'] === (int) ($user['agent_id'] ?? 0))
     );
 
@@ -71,6 +99,7 @@ if ($isEdit) {
         'area_sqft'    => (string) $row['area_sqft'],
         'bedrooms'     => (int) $row['bedrooms'],
         'price'        => (string) $row['price'],
+        'agreed_commission_rate' => $row['agreed_commission_rate'] !== null ? (string) $row['agreed_commission_rate'] : '',
         'listing_type' => (string) $row['listing_type'],
         'latitude'     => $row['latitude'] !== null ? (string) $row['latitude'] : '',
         'longitude'    => $row['longitude'] !== null ? (string) $row['longitude'] : '',
@@ -104,6 +133,7 @@ if (is_post()) {
     $form['area_sqft']    = trim((string) ($_POST['area_sqft'] ?? ''));
     $form['bedrooms']     = max(0, (int) ($_POST['bedrooms'] ?? 0));
     $form['price']        = trim((string) ($_POST['price'] ?? ''));
+    $form['agreed_commission_rate'] = trim((string) ($_POST['agreed_commission_rate'] ?? ''));
     $form['listing_type'] = in_array($_POST['listing_type'] ?? '', ['Sale', 'Rent'], true)
         ? (string) $_POST['listing_type'] : '';
     $form['latitude']     = trim((string) ($_POST['latitude'] ?? ''));
@@ -148,6 +178,12 @@ if (is_post()) {
     if (!is_numeric($form['price']) || (float) $form['price'] <= 0) {
         $errors[] = 'Price must be a number greater than 0.';
     }
+    if ($form['agreed_commission_rate'] !== ''
+        && (!is_numeric($form['agreed_commission_rate'])
+            || (float) $form['agreed_commission_rate'] < 0
+            || (float) $form['agreed_commission_rate'] > 100)) {
+        $errors[] = 'Agreed commission must be empty or a number from 0 to 100.';
+    }
     if ($form['bedrooms'] > 20) {
         $errors[] = 'Bedrooms must be 20 or fewer.';
     }
@@ -161,12 +197,13 @@ if (is_post()) {
             $errors[] = 'Your owner profile is missing. Please contact the administrator.';
         }
     } elseif (!$isEdit) {
+        $ownerToUse = $onBehalf ? $onBehalfOwnerId : $postedOwnerId;
         $ownerCheck = $pdo->prepare('SELECT COUNT(*) FROM owners WHERE owner_id = ?');
-        $ownerCheck->execute([$postedOwnerId]);
+        $ownerCheck->execute([$ownerToUse]);
         if ((int) $ownerCheck->fetchColumn() === 0) {
             $errors[] = 'Choose the owner of this property.';
         }
-        $form['owner_id'] = $postedOwnerId;
+        $form['owner_id'] = $ownerToUse;
     }
 
     $amenityIds = array_values(array_unique(array_map(
@@ -202,8 +239,8 @@ if (is_post()) {
                 $upd = $pdo->prepare(
                     'UPDATE properties
                         SET type_id = ?, locality_id = ?, title = ?, description = ?,
-                            area_sqft = ?, bedrooms = ?, price = ?, listing_type = ?, owner_id = ?,
-                            latitude = ?, longitude = ?
+                            area_sqft = ?, bedrooms = ?, price = ?, agreed_commission_rate = ?,
+                            listing_type = ?, owner_id = ?, latitude = ?, longitude = ?
                       WHERE property_id = ?'
                 );
                 $upd->execute([
@@ -214,6 +251,7 @@ if (is_post()) {
                     (float) $form['area_sqft'],
                     $form['bedrooms'],
                     (float) $form['price'],
+                    $form['agreed_commission_rate'] !== '' ? (float) $form['agreed_commission_rate'] : null,
                     $form['listing_type'],
                     $form['owner_id'],
                     $mapLat,
@@ -224,8 +262,9 @@ if (is_post()) {
                 $ins = $pdo->prepare(
                     "INSERT INTO properties
                         (owner_id, agent_id, type_id, locality_id, title, description,
-                         area_sqft, bedrooms, price, listing_type, status, latitude, longitude)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?)"
+                         area_sqft, bedrooms, price, agreed_commission_rate, listing_type,
+                         listed_by_user_id, owner_confirmed, status, latitude, longitude)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?)"
                 );
                 $ins->execute([
                     $form['owner_id'],
@@ -237,7 +276,10 @@ if (is_post()) {
                     (float) $form['area_sqft'],
                     $form['bedrooms'],
                     (float) $form['price'],
+                    $form['agreed_commission_rate'] !== '' ? (float) $form['agreed_commission_rate'] : null,
                     $form['listing_type'],
+                    $onBehalf ? (int) $user['user_id'] : null,
+                    $onBehalf ? 0 : 1,
                     $mapLat,
                     $mapLng,
                 ]);
@@ -298,7 +340,29 @@ if (is_post()) {
 
             $pdo->commit();
 
-            flash('success', $isEdit ? 'Property updated.' : 'Property submitted for approval.');
+            if ($onBehalf) {
+                try {
+                    $ownerUserStmt = $pdo->prepare(
+                        'SELECT u.user_id FROM owners o JOIN users u ON u.user_id = o.user_id WHERE o.owner_id = ? LIMIT 1'
+                    );
+                    $ownerUserStmt->execute([$form['owner_id']]);
+                    $ownerUserId = (int) $ownerUserStmt->fetchColumn();
+                    if ($ownerUserId > 0) {
+                        notification_create(
+                            $pdo,
+                            $ownerUserId,
+                            'status',
+                            'Property listed for you',
+                            $role . ' ' . $user['name'] . ' listed a property for you',
+                            'owner/properties.php'
+                        );
+                    }
+                } catch (Throwable $e) {
+                    // The listing is saved even if the notice fails.
+                }
+            }
+
+            flash('success', $isEdit ? 'Property updated.' : ($onBehalf ? 'Property submitted for owner confirmation and admin approval.' : 'Property submitted for approval.'));
             redirect($redirectList);
         } catch (Throwable $e) {
             if ($pdo->inTransaction()) {
@@ -324,13 +388,13 @@ $cities        = $pdo->query('SELECT city_id, city_name, state FROM cities ORDER
 $propertyTypes = $pdo->query('SELECT type_id, type_name FROM property_types ORDER BY type_name ASC')->fetchAll();
 $amenities     = $pdo->query('SELECT amenity_id, amenity_name FROM amenities ORDER BY amenity_name ASC')->fetchAll();
 $owners        = [];
-if ($role === 'Agent' && !$isEdit) {
+if (in_array($role, ['Agent', 'Admin'], true) && !$isEdit && !$onBehalf) {
     $owners = $pdo->query(
         'SELECT o.owner_id, u.name FROM owners o JOIN users u ON u.user_id = o.user_id ORDER BY u.name ASC'
     )->fetchAll();
 }
 
-$pageTitle = $isEdit ? 'Edit Property' : 'Add New Property';
+$pageTitle = $isEdit ? 'Edit Property' : ($onBehalf ? 'List a Property for an Owner' : 'Add New Property');
 $activeNav = 'properties';
 $extraHeadHtml = '<link rel="stylesheet" href="' . e(base_url('assets/css/leaflet.css')) . '">'
     . '<script src="' . e(base_url('assets/js/leaflet.js')) . '"></script>';
@@ -344,6 +408,26 @@ require_once __DIR__ . '/header.php';
     </div>
     <a href="<?= e($redirectList) ?>" class="btn btn-secondary btn-sm">Back to My Properties</a>
 </div>
+
+<?php if ($onBehalfCredentials !== null): ?>
+    <div class="eh-card eh-card-pad mb-3" style="border-left: 4px solid var(--eh-accent);">
+        <h2 class="h6 fw-semibold mb-1">New owner account created</h2>
+        <p class="small eh-muted mb-2">Share this password with <?= e($onBehalfOwner['name'] ?? 'the owner') ?> now. It is shown only once.</p>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <code id="newOwnerPassword" class="eh-panel px-3 py-2" style="font-size: 1rem;"><?= e((string) $onBehalfCredentials['password']) ?></code>
+            <button type="button" class="btn btn-secondary btn-sm" id="copyOwnerPassword">Copy</button>
+        </div>
+        <div class="small eh-muted mt-2">Login: <?= e((string) $onBehalfCredentials['email']) ?></div>
+    </div>
+    <script>
+    document.getElementById('copyOwnerPassword').addEventListener('click', function () {
+        var text = document.getElementById('newOwnerPassword').textContent;
+        navigator.clipboard.writeText(text).then(function () {
+            if (window.ehToast) { ehToast('Password copied.', 'success'); }
+        });
+    });
+    </script>
+<?php endif; ?>
 
 <?php if ($errors !== []): ?>
     <div class="alert alert-danger eh-card-pad mb-3">
@@ -394,21 +478,30 @@ require_once __DIR__ . '/header.php';
                         <option value="Rent"<?= $form['listing_type'] === 'Rent' ? ' selected' : '' ?>>Rent</option>
                     </select>
                 </div>
-                <div class="col-md-4">
+                <div class="col-md-3">
                     <label class="form-label" for="area_sqft">Area (sq.ft)</label>
                     <input type="number" class="form-control" id="area_sqft" name="area_sqft" min="1" step="0.01" required
                            value="<?= e($form['area_sqft']) ?>">
                 </div>
-                <div class="col-md-4">
+                <div class="col-md-3">
                     <label class="form-label" for="bedrooms">Bedrooms</label>
                     <input type="number" class="form-control" id="bedrooms" name="bedrooms" min="0" max="20" step="1"
                            value="<?= (int) $form['bedrooms'] ?>">
                 </div>
-                <div class="col-md-4">
+                <div class="col-md-3">
                     <label class="form-label" for="price">Price (INR)</label>
                     <input type="number" class="form-control" id="price" name="price" min="1" step="0.01" required
                            value="<?= e($form['price']) ?>">
                 </div>
+                <div class="col-md-3">
+                    <label class="form-label" for="agreed_commission_rate">Agreed commission %</label>
+                    <input type="number" class="form-control" id="agreed_commission_rate" name="agreed_commission_rate"
+                           min="0" max="100" step="0.01" value="<?= e($form['agreed_commission_rate']) ?>"
+                           placeholder="Agent default">
+                </div>
+            </div>
+            <div class="small eh-muted mt-2">
+                Optional. Leave it empty to use the agent's default rate. The owner pays the commission out of the sale proceeds.
             </div>
         </div>
 
@@ -478,7 +571,17 @@ require_once __DIR__ . '/header.php';
     </div>
 
     <div class="col-lg-4">
-        <?php if ($role === 'Agent' && !$isEdit): ?>
+        <?php if ($onBehalf): ?>
+            <div class="eh-card eh-card-pad mb-3">
+                <h2 class="h6 fw-semibold mb-1">Owner</h2>
+                <p class="small eh-muted mb-2">This listing is on behalf of this owner. They must confirm it.</p>
+                <div class="small fw-semibold"><?= e($onBehalfOwner['name']) ?></div>
+                <div class="small eh-muted"><?= e($onBehalfOwner['email']) ?></div>
+                <?php if (!empty($onBehalfOwner['phone'])): ?>
+                    <div class="small eh-muted"><?= e($onBehalfOwner['phone']) ?></div>
+                <?php endif; ?>
+            </div>
+        <?php elseif (in_array($role, ['Agent', 'Admin'], true) && !$isEdit): ?>
             <div class="eh-card eh-card-pad mb-3">
                 <h2 class="h6 fw-semibold mb-3">Owner</h2>
                 <label class="form-label" for="owner_id">Property Owner</label>

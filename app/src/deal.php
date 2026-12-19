@@ -100,9 +100,19 @@ foreach ($payments as $payment) {
 }
 $balance = (float) $deal['deal_amount'] - $paid;
 
-$commStmt = $pdo->prepare('SELECT amount, paid_status FROM commissions WHERE deal_id = ? LIMIT 1');
+$commStmt = $pdo->prepare(
+    'SELECT amount, rate_applied, paid_status, paid_on, payment_ref
+       FROM commissions WHERE deal_id = ? LIMIT 1'
+);
 $commStmt->execute([$dealId]);
 $commission = $commStmt->fetch();
+
+$payoutStmt = $pdo->prepare(
+    'SELECT gross_amount, commission_amount, net_amount, status, paid_on
+       FROM owner_payouts WHERE deal_id = ? LIMIT 1'
+);
+$payoutStmt->execute([$dealId]);
+$payout = $payoutStmt->fetch();
 
 $pageTitle = 'Deal #' . $dealId;
 $activeNav = $role === 'Client' ? 'deals' : ($role === 'Owner' ? 'deals' : 'deals');
@@ -126,6 +136,45 @@ require_once __DIR__ . '/includes/header.php';
 
 <div class="row g-3">
     <div class="col-lg-7">
+        <div class="eh-card eh-card-pad mb-3">
+            <h2 class="h6 fw-semibold mb-1">Money flow</h2>
+            <p class="small eh-muted mb-3">The owner pays the commission out of the sale proceeds.</p>
+
+            <div class="eh-money-flow">
+                <div class="eh-flow-card">
+                    <div class="eh-flow-label">Client</div>
+                    <div class="eh-flow-value"><?= e(money($deal['deal_amount'])) ?></div>
+                    <div class="small eh-muted">Paid <?= e(money($paid)) ?></div>
+                </div>
+                <span class="eh-flow-arrow" aria-hidden="true">&rarr;</span>
+                <div class="eh-flow-card">
+                    <div class="eh-flow-label">Agency</div>
+                    <div class="eh-flow-value">
+                        <?= $commission && $commission['rate_applied'] !== null
+                            ? e(rtrim(rtrim(number_format((float) $commission['rate_applied'], 2, '.', ''), '0'), '.')) . '%'
+                            : '—' ?>
+                    </div>
+                    <div class="small eh-muted">Commission rate</div>
+                </div>
+                <span class="eh-flow-arrow" aria-hidden="true">&rarr;</span>
+                <div class="eh-flow-card is-accent">
+                    <div class="eh-flow-label">Agent commission</div>
+                    <div class="eh-flow-value"><?= $commission ? e(money($commission['amount'])) : '—' ?></div>
+                    <?php if ($commission): ?>
+                        <span class="eh-badge <?= e(status_badge_class((string) $commission['paid_status'])) ?>"><?= e($commission['paid_status']) ?></span>
+                    <?php endif; ?>
+                </div>
+                <span class="eh-flow-arrow" aria-hidden="true">&rarr;</span>
+                <div class="eh-flow-card">
+                    <div class="eh-flow-label">Owner net</div>
+                    <div class="eh-flow-value"><?= $payout ? e(money($payout['net_amount'])) : '—' ?></div>
+                    <?php if ($payout): ?>
+                        <span class="eh-badge <?= e(status_badge_class((string) $payout['status'])) ?>"><?= e($payout['status']) ?></span>
+                    <?php endif; ?>
+                </div>
+            </div>
+        </div>
+
         <div class="eh-card eh-card-pad mb-3">
             <h2 class="h6 fw-semibold mb-3">Deal Summary</h2>
             <div class="row g-3 small">
@@ -151,7 +200,7 @@ require_once __DIR__ . '/includes/header.php';
                 </div>
                 <div class="col-sm-6">
                     <div class="eh-muted">Property status</div>
-                    <span class="eh-badge <?= e(status_badge_class((string) $deal['property_status'])) ?>"><?= e($deal['property_status']) ?></span>
+                    <?= status_badge((string) $deal['property_status']) ?>
                 </div>
                 <div class="col-sm-6">
                     <div class="eh-muted">Deal status</div>

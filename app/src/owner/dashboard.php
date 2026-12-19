@@ -115,7 +115,7 @@ require_once __DIR__ . '/../includes/header.php';
                                 </a>
                                 <span class="eh-muted">— <?= e($property['locality_name']) ?></span>
                             </span>
-                            <span class="eh-badge <?= e(status_badge_class($property['status'])) ?>"><?= e($property['status']) ?></span>
+                            <?= status_badge((string) $property['status']) ?>
                         </li>
                     <?php endforeach; ?>
                 </ul>

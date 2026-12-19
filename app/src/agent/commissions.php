@@ -11,11 +11,14 @@ $pdo = require __DIR__ . '/../config/db.php';
 $agentId = (int) ($user['agent_id'] ?? 0);
 
 $stmt = $pdo->prepare(
-    'SELECT cm.commission_id, cm.amount, cm.paid_status, cm.created_at, cm.deal_id,
-            d.deal_amount, p.title
+    'SELECT cm.commission_id, cm.amount, cm.rate_applied, cm.paid_status,
+            cm.paid_on, cm.payment_ref, cm.created_at, cm.deal_id,
+            d.deal_amount, p.title, ou.name AS owner_name
        FROM commissions cm
        JOIN deals d      ON d.deal_id = cm.deal_id
        JOIN properties p ON p.property_id = d.property_id
+       JOIN owners o     ON o.owner_id = p.owner_id
+       JOIN users ou     ON ou.user_id = o.user_id
       WHERE cm.agent_id = ?
       ORDER BY cm.paid_status ASC, cm.commission_id DESC'
 );
@@ -70,15 +73,26 @@ require_once __DIR__ . '/../includes/header.php';
         <div class="table-responsive">
             <table class="table align-middle mb-0">
                 <thead>
-                    <tr class="small eh-muted"><th>Deal</th><th>Property</th><th>Deal amount</th><th>Commission</th><th>Status</th></tr>
+                    <tr class="small eh-muted">
+                        <th>Deal</th><th>Property</th><th>Owner</th><th>Deal amount</th>
+                        <th>Rate applied</th><th>Commission</th><th>Paid on</th><th>Reference</th><th>Status</th>
+                    </tr>
                 </thead>
                 <tbody>
                     <?php foreach ($commissions as $row): ?>
                         <tr>
                             <td class="small"><a href="<?= e(base_url('deal.php?id=' . (int) $row['deal_id'])) ?>">#<?= (int) $row['deal_id'] ?></a></td>
                             <td class="small fw-semibold"><?= e($row['title']) ?></td>
+                            <td class="small"><?= e($row['owner_name']) ?></td>
                             <td class="small"><?= e(money($row['deal_amount'])) ?></td>
+                            <td class="small">
+                                <?= $row['rate_applied'] !== null
+                                    ? e(rtrim(rtrim(number_format((float) $row['rate_applied'], 2, '.', ''), '0'), '.')) . '%'
+                                    : '—' ?>
+                            </td>
                             <td class="small eh-price"><?= e(money($row['amount'])) ?></td>
+                            <td class="small"><?= $row['paid_on'] ? e(date('d M Y', strtotime((string) $row['paid_on']))) : '—' ?></td>
+                            <td class="small"><?= $row['payment_ref'] !== null && $row['payment_ref'] !== '' ? e($row['payment_ref']) : '—' ?></td>
                             <td><span class="eh-badge <?= e(status_badge_class($row['paid_status'])) ?>"><?= e($row['paid_status']) ?></span></td>
                         </tr>
                     <?php endforeach; ?>

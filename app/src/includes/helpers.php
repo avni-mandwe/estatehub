@@ -43,7 +43,7 @@ function base_url(string $path = ''): string
     static $base = null;
     if ($base === null) {
         $scriptName = str_replace('\\', '/', $_SERVER['SCRIPT_NAME'] ?? '');
-        $knownDirs = ['/auth/', '/admin/', '/agent/', '/owner/', '/client/', '/api/', '/tools/'];
+        $knownDirs = ['/auth/', '/admin/', '/agent/', '/owner/', '/client/', '/api/', '/tools/', '/visits/'];
         $detected = '';
         $matched = false;
         foreach ($knownDirs as $dir) {
@@ -232,6 +232,26 @@ function status_badge_class(string $status): string
         'cancelled', 'closed'            => 'eh-badge-danger',
         default                          => 'eh-badge-neutral',
     };
+}
+
+/**
+ * Render the one property-status badge used across cards, tables and detail pages.
+ * Pending (amber), Available (green), Sold (red), Rented (purple), each with a dot.
+ */
+function status_badge(string $status): string
+{
+    $key = strtolower(trim($status));
+    $class = match ($key) {
+        'pending', 'booked' => 'eh-status-pending',
+        'available'         => 'eh-status-available',
+        'sold'              => 'eh-status-sold',
+        'rented'            => 'eh-status-rented',
+        default             => 'eh-status-neutral',
+    };
+
+    return '<span class="eh-status ' . $class . '">'
+        . '<span class="eh-status-dot" aria-hidden="true"></span>'
+        . e($status) . '</span>';
 }
 
 /**

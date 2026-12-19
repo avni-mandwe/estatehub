@@ -15,7 +15,8 @@ All application source files live under `app/src/` so the directory can be serve
 app/
 └── src/
     ├── index.php                       # Public/Client landing: Split-view Map + Properties Grid + Filter drawer
-    ├── property.php                    # Property detail page (gallery, amenities, map pin, price history chart, inquiry & visit booking)
+    ├── property.php                    # Property detail page (gallery, amenities, map pin, price history chart, inquiry & visit booking, print sheet)
+    ├── notifications.php               # In-app notification inbox for every signed-in role
     ├── compare.php                     # Side-by-side Property Comparison view (up to 3 properties)
     │
     ├── config/
@@ -40,6 +41,8 @@ app/
     ├── admin/
     │   ├── dashboard.php               # Admin overview: KPI cards, Chart.js charts (revenue/city, top agents, status)
     │   ├── properties.php              # Approve Pending listings, assign Agents, change status, edit/delete
+    │   ├── visits.php                  # All visits, booker role, Complete/Cancel/Rebook
+    │   ├── export_properties.php       # Filtered CSV, print/PDF and property sheet export
     │   ├── users.php                   # Manage Users, Owners, Agents (license_no, commission_rate) & Clients
     │   ├── masters.php                 # Manage Cities, Localities (pincode), Property Types & Amenities
     │   ├── deals.php                   # View all deals, filter by status/type, close a deal via sp_close_deal
@@ -51,6 +54,7 @@ app/
     ├── agent/
     │   ├── dashboard.php               # Agent overview: assigned listings, upcoming visits, pending commissions
     │   ├── properties.php              # Manage assigned properties + add/edit listing + image upload + price edit
+    │   ├── property_new.php            # Step 1: choose/register an owner, then open the property form on their behalf
     │   ├── inquiries.php               # View & reply to client inquiries on assigned properties
     │   ├── visits.php                  # Interactive Visit Calendar / slot manager (Scheduled/Completed/Cancelled)
     │   ├── deals.php                   # Close Deal wizard (calls sp_close_deal) + active deals list
@@ -62,6 +66,8 @@ app/
     │   ├── properties.php              # My Properties list (Pending/Available/Booked/Sold/Rented)
     │   ├── property_form.php           # Submit new property or edit Pending/Available listing + photos + amenities
     │   ├── inquiries.php               # Inquiries received on owner's properties (read & reply)
+    │   ├── visits.php                  # Visits on owner properties, booker role, Rebook
+    │   ├── payouts.php                 # Owner payout statement (gross, commission, net, Pending/Paid)
     │   └── deals_payments.php          # Read-only tracking of deals & payments received on owner's properties
     │
     ├── client/
@@ -79,6 +85,9 @@ app/
     │   ├── inquiry_submit.php          # POST JSON: create inquiry (Client) or reply/update status (Agent/Owner/Admin)
     │   ├── visit_slots.php             # GET JSON: available & booked slots for an agent/property on a chosen date
     │   ├── visit_book.php              # POST JSON: insert site_visits with conflict check & SQLSTATE error mapping
+    │   ├── booking_slots.php           # GET JSON: shared week grid; agent/client conflicts and past slots
+    │   ├── owner_search.php            # GET JSON: live owner search for agent/admin on-behalf listing
+    │   ├── notifications.php           # GET/POST JSON: unread count and latest notification list
     │   ├── deal_close.php              # POST JSON: execute CALL sp_close_deal(...) and return deal + commission summary
     │   ├── payment_add.php             # POST JSON: insert payment (catches trg_payment_limit SQLSTATE 45000)
     │   ├── reports_data.php            # GET JSON: Chart.js datasets for Admin dashboard & reports
@@ -106,13 +115,16 @@ app/
     │       ├── placeholder.jpg         # Fallback property thumbnail
     │       └── seed/                   # p01.jpg ... p12.jpg matching 02_seed.sql
     │
+    ├── visits/
+    │   └── book.php                    # Shared Agent/Owner/Admin booking page for a client
     ├── uploads/
     │   └── properties/                 # User-uploaded property images (validated MIME + size, .htaccess blocks PHP exec)
     │
+    ├── health.php                      # JSON health check: 21 tables, 1 view, 15 triggers, 1 procedure, seed counts
     └── tools/
-        ├── explain_benchmark.php       # Admin/Viva tool: runs EXPLAIN on search queries before/after 05_indexes.sql
-        ├── db_health.php               # Admin/Viva tool: verifies 18+ tables, 1 view, 7 triggers, 1 procedure, seed counts
-        └── trigger_demo.php            # Admin/Viva tool: safe read-only/sandboxed showcase of trigger & rollback test cases
+        ├── generate_demo.php           # idempotent demo data for every feature
+        ├── check_links.sh              # every page, role and error page
+        └── send_visit_reminders.php    # creates tomorrow-visit reminders
 ```
 
 ---
@@ -142,24 +154,26 @@ app/
    * KPI cards (Total Properties, Available vs. Sold/Rented, Total Deal Volume, Collected Payments, Pending Commissions, Open Inquiries).
    * **Chart.js Visuals:** Revenue per City (bar), Top Agents by Commission & Deals (horizontal bar), Property Status Breakdown (doughnut).
 2. **`admin/properties.php`** — Listing governance:
-   * View all listings across all statuses (`Pending`, `Available`, `Booked`, `Sold`, `Rented`).
-   * One-click **Approve** (`Pending` → `Available`), assign/reassign `agent_id`, edit property price (automatically writes to `audit_log` via `trg_price_audit`), or manage images/amenities.
-3. **`admin/users.php`** — User & Role management:
+   * View all listings across all statuses (`Pending`, `Available`, `Booked`, `Sold`, `Rented`) with status/city/type/listing filters.
+   * One-click **Approve** (`Pending` → `Available`), assign/reassign `agent_id`, edit property price (automatically writes to `audit_log` via `trg_price_audit`), or manage images/amenities. Shows owner confirmation state and warns before approving an unconfirmed on-behalf listing.
+3. **`admin/visits.php`** — All visits with the booker role (`Admin`, `Owner`, `Agent`) and Complete/Cancel/Rebook actions.
+4. **`admin/export_properties.php`** — Property export: filters, live row count, column picker, CSV (UTF-8 BOM + formula guard), print/PDF and property sheet. Each export writes an `audit_log` EXPORT row.
+5. **`admin/users.php`** — User & Role management:
    * Create/view Admins, Owners, Agents (with `license_no`, `commission_rate`, `agency_name`), and Clients (`preferred_budget`).
    * Role integrity enforced by `trg_role_owner`, `trg_role_agent`, `trg_role_client`.
-4. **`admin/masters.php`** — Normalized Location & Taxonomy setup:
+6. **`admin/masters.php`** — Normalized Location & Taxonomy setup:
    * CRUD for `cities`, `localities` (with 6-digit `pincode` regex check + lat/lng), `property_types`, and `amenities`.
-5. **`admin/deals.php`** — All Deals & Deal Closure:
+7. **`admin/deals.php`** — All Deals & Deal Closure:
    * Filter deals by `Active / Completed / Cancelled` and `Sale / Rent`.
    * **Atomic Deal Closure Wizard** calling `CALL sp_close_deal(...)` with live SQL error feedback if `trg_deal_block` rejects a non-Available property or mismatched deal type.
-6. **`admin/payments.php`** — Agency Payment Ledger:
+8. **`admin/payments.php`** — Agency Payment Ledger:
    * View all payments across deals, record subsequent `Instalment` / `Final` / `Rent` payments, live progress bar (`paid / deal_amount`), and `trg_payment_limit` protection against overpayment.
-7. **`admin/commissions.php`** — Commission Payout Manager:
+9. **`admin/commissions.php`** — Commission Payout Manager:
    * Inspect auto-generated commission snapshots (`deal_amount × commission_rate / 100`) and mark `Pending` → `Paid`.
-8. **`admin/reports.php`** — Executive Analytics & Exports *(Wow Feature)*:
+10. **`admin/reports.php`** — Executive Analytics & Exports *(Wow Feature)*:
    * Revenue by City & Month, Top Agents leaderboard, Property Status distribution, and **Uninquired Properties** (`NOT IN` / `LEFT JOIN` subquery report).
    * **CSV Export** (`api/export_csv.php`) and **Print-Ready View** (`@media print`).
-9. **`admin/audit_log.php`** — Immutable Audit Trail:
+11. **`admin/audit_log.php`** — Immutable Audit Trail:
    * Searchable/filterable log of `audit_log` entries (`table_name`, `record_id`, `action`, `old_value`, `new_value`, `changed_at`) with direct links to affected properties.
 
 ---
@@ -169,11 +183,14 @@ app/
    * Assigned properties count, today/upcoming scheduled site visits, open inquiries needing reply, and total earned vs. pending commission.
 2. **`agent/properties.php`** — Assigned Listings CRUD:
    * Create/edit assigned listings, upload cover/gallery photos, toggle amenities, update price (triggers `trg_price_audit`).
+   * Add New Property opens `agent/property_new.php`: select an existing owner or create a new owner (one transaction, one-time 10-character password), then submit the property on the owner's behalf.
 3. **`agent/inquiries.php`** — Inquiry Inbox:
    * View client inquiries on assigned properties, reply to client, update status (`Open` → `Replied` → `Closed`).
 4. **`agent/visits.php`** — Conflict-Free Visit Scheduler *(Wow Feature)*:
    * Daily/weekly visit calendar for the agent (`Scheduled`, `Completed`, `Cancelled`).
    * Schedule a visit on behalf of a client or mark visits `Completed` / `Cancelled`; highlights conflicts prevented by `uq_visit_agent_time` and `uq_visit_client_time`.
+   * Shared booking page `visits/book.php` (Agent, Owner, Admin) lets the user pick a client, a scoped property and an hourly slot from 10:00 to 18:00; slots used by the property's agent or the chosen client are greyed out.
+   * *Known limitation:* a `Cancelled` visit still blocks its slot because `uq_visit_agent_time` and `uq_visit_client_time` include every status. The booking endpoint counts cancelled visits as taken and the user must choose a different slot (see the mitigation note below).
 5. **`agent/deals.php`** — Close Deal Workbench *(Wow Feature)*:
    * Guided 2-step form (Select Available Assigned Property + Client + First Payment) invoking `CALL sp_close_deal(...)`.
    * Displays the resulting Deal ID, automatic property status flip (`Sold` / `Rented`), and newly minted Commission snapshot.
@@ -193,7 +210,11 @@ app/
    * Submit a new property (defaults to `Pending` until Admin approves) with multi-image upload, amenity checkboxes, and locality pin selector.
 4. **`owner/inquiries.php`** — Property Inquiries:
    * View inquiries on owner's properties and post owner responses (`Replied`).
-5. **`owner/deals_payments.php`** — Deals & Proceeds Tracker:
+5. **`owner/visits.php`** — Visits on My Properties:
+   * Book a visit for a client on an owner property and track visits booked by the owner, an agent or the admin (`booked_by_role`).
+6. **`owner/payouts.php`** — Owner Payouts:
+   * Payout statement per deal with gross, commission, net and `Pending` / `Paid` state; printable.
+7. **`owner/deals_payments.php`** — Deals & Proceeds Tracker:
    * View deals closed on owner's properties and payment receipts collected toward each deal.
 
 ---
@@ -209,13 +230,14 @@ app/
    * View scheduled/completed/cancelled visits and book new slots using the live conflict-checked slot picker (`api/visit_slots.php` + `api/visit_book.php`).
 5. **`client/deals_payments.php`** — My Deals & Payment Receipts:
    * View active/completed deals, instalment progress bar, itemized payment history, and printable payment receipt view.
+6. **`client/favorites.php`** also shows Sold/Rented favorites greyed out with a “no longer available” badge; `notifications.php` lists price-drop and visit-reminder notices for the client.
 
 ---
 
-### Evaluation / DBMS Viva Tools (`tools/*`, Admin-only)
-* **`tools/explain_benchmark.php`** *(Wow Feature)*: Runs `EXPLAIN` on multi-filter property search queries and displays index usage, `rows` scanned, and execution time (supporting the synopsis's `< 2s` target and `05_indexes.sql` before/after comparison).
-* **`tools/db_health.php`**: Verifies table row counts, view presence (`v_available_properties`), triggers (`7`), and stored procedure (`sp_close_deal`).
-* **`tools/trigger_demo.php`**: Interactive dry-run/status report verifying TC07–TC11 database guarantees (rollback on failed `sp_close_deal`, `trg_deal_block`, `trg_payment_limit`, `trg_price_audit`).
+### Health and Demo Tools
+* **`health.php`**: Verifies table row counts, view presence (`v_available_properties`), expected 21 tables / 1 view / 15 triggers / 1 procedure, and key seed counts.
+* **`tools/generate_demo.php`**: Idempotent demo data for TC15–TC24.
+* **`tools/check_links.sh`**: Checks every page, role and error page.
 
 ---
 
@@ -249,23 +271,30 @@ Every application page and API endpoint maps explicitly to the tables, view (`v_
 | `agent/properties.php` | Agent | `properties` (R/W), `property_images` (R/W), `property_amenities` (R/W), `property_types`, `localities`, `cities`, `amenities` | — | `trg_price_audit` (on price update) | — |
 | `agent/inquiries.php` | Agent | `inquiries` (R/W), `properties`, `clients`, `users` | — | — | — |
 | `agent/visits.php` | Agent | `site_visits` (R/W), `properties`, `clients`, `users` | — | — | — |
-| `agent/deals.php` & `api/deal_close.php` | Agent, Admin | `deals` (W via SP), `payments` (W via SP), `properties` (R/W via trigger), `commissions` (W via trigger), `clients`, `agents`, `users` | `v_available_properties` (for selectable listings) | `trg_deal_block`, `trg_deal_after`, `trg_payment_limit` | `sp_close_deal` |
+| `agent/deals.php` & `api/deal_close.php` | Agent, Admin | `deals` (W via SP), `payments` (W via SP), `properties` (R/W via trigger), `commissions` (W via trigger), `owner_payouts` (W via trigger), `clients`, `agents`, `users` | `v_available_properties` (for selectable listings) | `trg_deal_block`, `trg_deal_commission`, `trg_payment_limit` | `sp_close_deal` |
 | `agent/payments.php` & `api/payment_add.php` | Agent, Admin | `payments` (R/W), `deals` (R/W), `properties`, `clients`, `users` | — | `trg_payment_limit` | — |
 | `agent/commissions.php` | Agent | `commissions`, `deals`, `properties`, `clients` | — | — | — |
 | `admin/dashboard.php` & `api/reports_data.php` | Admin | `properties`, `deals`, `payments`, `commissions`, `inquiries`, `site_visits`, `agents`, `users`, `cities`, `localities` | — | — | — |
 | `admin/properties.php` | Admin | `properties` (R/W), `property_images` (R/W), `property_amenities` (R/W), `owners`, `agents`, `localities`, `cities`, `property_types` | — | `trg_price_audit` (on price edit) | — |
 | `admin/users.php` | Admin | `users` (R/W), `owners` (R/W), `agents` (R/W), `clients` (R/W) | — | `trg_role_owner`, `trg_role_agent`, `trg_role_client` | — |
 | `admin/masters.php` | Admin | `cities` (R/W), `localities` (R/W), `property_types` (R/W), `amenities` (R/W) | — | — | — |
-| `admin/deals.php` | Admin | `deals` (R/W), `payments` (W via SP), `properties`, `clients`, `agents`, `commissions` | `v_available_properties` | `trg_deal_block`, `trg_deal_after`, `trg_payment_limit` | `sp_close_deal` |
+| `admin/deals.php` | Admin | `deals` (R/W), `payments` (W via SP), `properties`, `clients`, `agents`, `commissions`, `owner_payouts` | `v_available_properties` | `trg_deal_block`, `trg_deal_commission`, `trg_payment_limit` | `sp_close_deal` |
 | `admin/payments.php` | Admin | `payments` (R/W), `deals`, `properties`, `clients`, `agents`, `users` | — | `trg_payment_limit` | — |
 | `admin/commissions.php` | Admin | `commissions` (R/W), `deals`, `agents`, `users`, `properties` | — | — | — |
 | `admin/reports.php` & `api/export_csv.php` | Admin | `deals`, `payments`, `commissions`, `properties`, `inquiries`, `cities`, `localities`, `agents`, `users` | `v_available_properties` | — | — |
 | `admin/audit_log.php` | Admin | `audit_log` (R only), `properties` | — | *(Read-only; populated by `trg_price_audit`)* | — |
-| `tools/explain_benchmark.php`, `db_health.php`, `trigger_demo.php` | Admin | `INFORMATION_SCHEMA`, `properties`, `localities`, `cities`, `property_types`, `deals`, `payments`, `commissions`, `audit_log` | `v_available_properties` | Verifies all 7 triggers | Verifies `sp_close_deal` |
+| `notifications.php` & `api/notifications.php` | All logged-in | `notifications` (R/W) | — | Populated by notify triggers | — |
+| `visits/book.php` & `api/booking_slots.php` | Agent, Owner, Admin | `site_visits` (R/W), `properties`, `agents`, `clients` | — | `trg_visit_notify` | — |
+| `owner/payouts.php` & `owner/visits.php` | Owner | `owner_payouts`, `deals`, `site_visits`, `properties`, `clients`, `users` | — | `trg_visit_notify` | — |
+| `admin/visits.php` & `admin/export_properties.php` | Admin | `site_visits`, `properties`, `deals`, `payments`, `commissions`, `audit_log` (W export row) | `v_available_properties` | — | — |
+| `agent/property_new.php` & `api/owner_search.php` | Agent, Admin | `users` (W), `owners` (W), `properties` (W), `property_images` (W), `property_amenities` (W) | — | `trg_price_audit` | — |
+| `health.php`, `tools/generate_demo.php`, `tools/check_links.sh` | Admin / CLI | `INFORMATION_SCHEMA`, all demo tables | `v_available_properties` | Verifies all 15 triggers | Verifies `sp_close_deal` |
 
 ---
 
-## 4. Proposed Schema Additions (Not Yet Applied)
+## 4. Schema Additions (Applied)
+
+> **Applied migrations:** `03_map_columns.sql`, `03_pincodes.sql`, `04_view_update.sql`, `05_indexes.sql` and `06_mentor_features.sql` are all applied. The notes below are kept as design history; section 7 lists the mentor additions that are now live.
 
 Per instructions, [01_schema.sql](file:///Users/avnimandwe/estatehub/db/init/01_schema.sql) and [02_seed.sql](file:///Users/avnimandwe/estatehub/db/init/02_seed.sql) remain untouched. All recommended additions should be placed in **proposed new SQL files** for review and approval before execution:
 
@@ -300,7 +329,7 @@ Per instructions, [01_schema.sql](file:///Users/avnimandwe/estatehub/db/init/01_
 ### Reconciliation Note: `01_schema.sql` (18 tables) vs. Corrected ER/FD PDF (19 tables)
 * In [EstateHub_ER_FD_DB_Diagrams_Corrected.pdf](file:///Users/avnimandwe/estatehub/docs/EstateHub_ER_FD_DB_Diagrams_Corrected.pdf) (pages 2–5), a 19th table `pincodes (pincode PK, city_id FK)` was proposed to remove the transitive dependency `locality_id -> pincode -> city_id`, and `commissions.agent_id` was noted as removable because `deals` already holds `agent_id`.
 * Meanwhile, `01_schema.sql` and `02_seed.sql` implement the 18-table schema (`localities.city_id` and `commissions.agent_id`).
-* **Recommendation:** Keep `01_schema.sql` as the baseline for compatibility with `02_seed.sql` and the existing `trg_deal_after` trigger, OR review whether to add a separate optional `db/init/04_3nf_pincodes_alignment.sql` migration if you want the live database to match the 19-table corrected PDF diagram 1:1.
+* **Recommendation:** Keep `01_schema.sql` as the baseline for compatibility with `02_seed.sql` and the existing `trg_deal_commission` trigger, OR review whether to add a separate optional `db/init/04_3nf_pincodes_alignment.sql` migration if you want the live database to match the 19-table corrected PDF diagram 1:1.
 
 ---
 
@@ -356,7 +385,7 @@ All tokens live in `app/src/assets/css/theme.css` and override Bootstrap 5 defau
 
 ## 6. Build Phases Plan
 
-Each phase ends with verification against the test cases (`TC01`–`TC12`) and targets from [EstateHub_Minor_Project_Synopsis.pdf](file:///Users/avnimandwe/estatehub/docs/EstateHub_Minor_Project_Synopsis.pdf).
+Each phase ends with verification against the test cases (`TC01`–`TC24`) and targets from [EstateHub_Minor_Project_Synopsis.pdf](file:///Users/avnimandwe/estatehub/docs/EstateHub_Minor_Project_Synopsis.pdf).
 
 ### Phase 0: Schema Additions & Local Assets Setup
 1. Review and approve proposed `db/init/03_schema_additions.sql` (lat/lng, bathrooms, inquiry replies, updated `v_available_properties`) and `db/init/05_indexes.sql`.
@@ -392,39 +421,64 @@ Each phase ends with verification against the test cases (`TC01`–`TC12`) and t
 ### Phase 5: Analytics, Reports, Audit Log, DBMS Viva Tools & Final QA
 1. Build `admin/dashboard.php`, `api/reports_data.php`, `admin/reports.php`, and `api/export_csv.php` (Chart.js revenue/city, top agents, status breakdown, uninquired properties, CSV export, print styles).
 2. Build `admin/audit_log.php` displaying `trg_price_audit` history.
-3. Build `tools/explain_benchmark.php`, `tools/db_health.php`, and `tools/trigger_demo.php`; apply `05_indexes.sql` and capture `EXPLAIN` before/after metrics.
-4. Run full end-to-end verification across `TC01`–`TC12` and all 4 role portals.
-# EstateHub project rules (read before every task)
+3. Build `health.php`; apply `05_indexes.sql`.
+4. Run full end-to-end verification across `TC01`–`TC24` and all 4 role portals.
 
-## Stack
-PHP 8 + PDO prepared statements, MySQL 8, HTML5/CSS3/JavaScript, Bootstrap 5 (heavily customized), jQuery/AJAX, Chart.js, Leaflet + OpenStreetMap, Docker Compose. Vendor all libraries and the Poppins font into app/src/assets (offline). Only map tiles need internet.
+---
 
-## Working rules (token saving)
-- Do NOT write a plan. Build directly.
-- Do NOT re-read files you already know. Do NOT take screenshots or open a browser.
-- Reuse what already exists: layout (includes/header.php, footer.php), theme.css, helpers.php, csrf.php, db_errors.php, auth.php. Inspect them, do not rewrite them.
-- Never edit db/init/01_schema.sql or db/init/02_seed.sql. Schema additions go into NEW numbered files (03_, 04_, 05_) and you apply them to the running database WITHOUT docker compose down -v.
-- Never write to audit_log from PHP (triggers do it). Never insert into deals or payments directly for closing a deal: use CALL sp_close_deal(?,?,?,?,?,?,?,?).
-- There is no pincodes table: pincode is a column of localities.
-- Property statuses: Pending, Available, Booked, Sold, Rented. UNIQUE(agent_id, visit_datetime) exists.
-- Security on every page: prepared statements, escaped output (e()), CSRF token on every POST and AJAX call, role guard, friendly_db_error() for database errors. Never expose owner phone or e-mail publicly.
-- After finishing, reply with a summary of 5 lines maximum.
+## 7. Implemented Mentor Features (Notifications, Commission, On-Behalf Listing and Booking)
 
-## Roles and demo logins (password for all: Password@123)
-admin@estatehub.test, owner1..3@estatehub.test, agent1..3@estatehub.test, client1..4@estatehub.test
+### 7.1 New tables and columns
+* `notifications` — per-user in-app inbox (`type`, `title`, `message`, `link`, `is_read`, `created_at`), indexed by `(user_id, is_read, created_at)`.
+* `owner_payouts` — one row per deal: `gross_amount`, `commission_amount`, `net_amount`, `status ENUM('Pending','Paid')`, `paid_on`; unique on `deal_id`.
+* `properties.agreed_commission_rate` — optional rate for one deal; falls back to the agent rate when NULL.
+* `properties.listed_by_user_id`, `properties.owner_confirmed` — on-behalf listing and owner confirmation.
+* `site_visits.booked_by_user_id`, `site_visits.booked_by_role` — who booked the visit.
+* `commissions.rate_applied`, `commissions.paid_on`, `commissions.payment_ref` — settlement audit fields.
 
-## Design system (reference image: docs/reference/dashboard.png)
-- Look: modern real-estate admin dashboard. Soft blue-grey page background (#EAF1FB), white rounded cards (radius 16-20px, very soft shadow), ONE blue accent (#1677FF), text #1B2430, muted #6B7686.
-- Top navigation bar inside a white rounded container; active tab is a filled blue pill; round icon buttons; avatar with name and role.
-- Properties page: map on the left, card grid in the middle, filter sidebar on the right. Cards: real photo, white 'For Sale' or 'For Rent' badge on the photo, title, address, small grey chips, bold blue price, heart button.
-- Font: Poppins only. No purple gradients, no emojis, no default Bootstrap look. Line icons only.
-- Fully responsive. Dark mode through CSS variables. 8px spacing scale.
-- Photos: use app/src/assets/img/seed/p01.jpg to p12.jpg. Never hotlink images.
+### 7.2 New triggers (15 total)
+1. `trg_role_owner`, `trg_role_agent`, `trg_role_client` — role profile integrity.
+2. `trg_deal_block`, `trg_payment_limit` — deal and payment guards.
+3. `trg_price_audit` — price-change audit rows.
+4. `trg_deal_commission` — property status, commission snapshot with agreed rate, and owner payout row.
+5. `trg_property_status_notify` — status changes, owner/agent notices and favorite-unavailable notices; also price-drop notices for favorites.
+6. `trg_deal_notify`, `trg_payment_notify`, `trg_visit_notify`, `trg_visit_status_notify`, `trg_inquiry_notify` — workflow notices.
+7. `trg_commission_paid_on`, `trg_commission_notify` — paid date and agent notice when a commission is released.
 
-## Out of scope
-Online payment gateway, AI price prediction, chat, e-mail/SMS, mobile app.
+### 7.3 Notification and commission flow
+```mermaid
+flowchart LR
+    A[CALL sp_close_deal] --> B[(deals)]
+    B --> C[trg_deal_commission]
+    C --> D[Property Sold or Rented]
+    C --> E[(commissions: rate_applied and amount)]
+    C --> F[(owner_payouts: Pending)]
+    D --> G[trg_property_status_notify]
+    G --> H[Owner, agent and favorite-client notifications]
+    E --> I[Admin marks commission Paid]
+    I --> J[trg_commission_notify]
+    J --> K[Agent notification]
+    F --> L[Admin releases payout]
+    L --> M[Owner payout becomes Paid]
+```
 
-## Freedom clause
-You may add small extra features that improve the product if they follow these rules. List each one in docs/EXTRAS.md in one line.
+```mermaid
+flowchart LR
+    A[Status, price, deal, payment, visit or inquiry change] --> B[Database trigger]
+    B --> C[(notifications)]
+    C --> D[Navbar bell poll every 30 seconds]
+    C --> E[notifications.php inbox]
+    E --> F[Mark read, delete or open linked page]
+```
 
-* **Visit cancellation note:** a Cancelled visit still blocks its slot, because the `uq_visit_agent_time` and `uq_visit_client_time` UNIQUE constraints do not ignore cancelled rows.
+### 7.4 New pages and endpoints
+* Shared: `notifications.php`, `visits/book.php`, `api/booking_slots.php`, `api/notifications.php`.
+* Admin: `admin/visits.php`, `admin/export_properties.php`; `admin/properties.php` now has filters, export links and owner-confirmation state.
+* Agent: `agent/property_new.php`, `api/owner_search.php`.
+* Owner: `owner/visits.php`, `owner/payouts.php`.
+* Print: `property.php?id=&print=1` produces the single-property sheet.
+
+### 7.5 Demo and regression tools
+* `tools/generate_demo.php` is idempotent: it adds favorites that become Sold/Rented, a price drop, two agent-listed properties (one confirmed, one waiting), agreed-rate deals, Pending/Paid payouts, all three booker roles and per-role notifications. Every deal uses `CALL sp_close_deal`.
+* `tools/check_links.sh` checks every menu, new page and role, plus error pages; it must report zero failures.
+* `docs/TEST_CASES.md` records TC15–TC24 with screenshots; `health.php` reports expected 21 tables and 15 triggers.

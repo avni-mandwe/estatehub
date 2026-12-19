@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/db_errors.php';
 require_once __DIR__ . '/property_upload.php';
+require_once __DIR__ . '/notifications.php';
 
 $user = require_role(['Owner', 'Agent']);
 $role = (string) $user['role'];
@@ -13,6 +14,7 @@ $pdo = require __DIR__ . '/../config/db.php';
 
 $listUrl   = base_url(strtolower($role) . '/properties.php');
 $formUrl   = base_url(strtolower($role) . '/property_form.php');
+$newUrl    = $role === 'Owner' ? $formUrl : base_url('agent/property_new.php');
 $ownerId   = (int) ($user['owner_id'] ?? 0);
 $agentId   = (int) ($user['agent_id'] ?? 0);
 
@@ -21,7 +23,37 @@ if (is_post()) {
     $action     = (string) ($_POST['action'] ?? '');
     $propertyId = max(0, (int) ($_POST['property_id'] ?? 0));
 
-    if ($action === 'delete' && $propertyId > 0) {
+    if ($role === 'Owner' && in_array($action, ['confirm_owner', 'dispute_owner'], true) && $propertyId > 0) {
+        $ownStmt = $pdo->prepare(
+            'SELECT p.title, p.owner_confirmed, p.listed_by_user_id
+               FROM properties p WHERE p.property_id = ? AND p.owner_id = ? LIMIT 1'
+        );
+        $ownStmt->execute([$propertyId, $ownerId]);
+        $owned = $ownStmt->fetch();
+
+        if ($owned === false) {
+            flash('danger', 'Property not found, or it is not yours.');
+        } elseif ($action === 'confirm_owner') {
+            $pdo->prepare('UPDATE properties SET owner_confirmed = 1 WHERE property_id = ? AND owner_id = ?')
+                ->execute([$propertyId, $ownerId]);
+            flash('success', 'Thank you. You confirmed this listing.');
+        } else {
+            $pdo->prepare('UPDATE properties SET owner_confirmed = 0 WHERE property_id = ? AND owner_id = ?')
+                ->execute([$propertyId, $ownerId]);
+            $admins = $pdo->query("SELECT user_id FROM users WHERE role = 'Admin'")->fetchAll();
+            foreach ($admins as $admin) {
+                notification_create(
+                    $pdo,
+                    (int) $admin['user_id'],
+                    'status',
+                    'Owner disputed a listing',
+                    'Owner ' . $user['name'] . ' disputed "' . $owned['title'] . '"',
+                    'admin/properties.php'
+                );
+            }
+            flash('warning', 'Dispute sent to the admin.');
+        }
+    } elseif ($action === 'delete' && $propertyId > 0) {
         $check = $pdo->prepare(
             'SELECT property_id FROM properties WHERE property_id = ? AND ' .
             ($role === 'Owner' ? 'owner_id = ?' : 'agent_id = ?')
@@ -46,6 +78,8 @@ if (is_post()) {
 
 $sql = "SELECT p.property_id, p.title, p.price, p.listing_type, p.status, p.bedrooms, p.area_sqft, p.created_at,
                t.type_name, l.locality_name, l.pincode, c.city_name,
+               p.listed_by_user_id, p.owner_confirmed,
+               lb.name AS listed_by_name, lb.role AS listed_by_role,
                COALESCE(
                    (SELECT pi.file_path FROM property_images pi
                      WHERE pi.property_id = p.property_id
@@ -57,6 +91,7 @@ $sql = "SELECT p.property_id, p.title, p.price, p.listing_type, p.status, p.bedr
           JOIN localities l     ON l.locality_id = p.locality_id
           JOIN pincodes pc      ON pc.pincode = l.pincode
           JOIN cities c         ON c.city_id = pc.city_id
+          LEFT JOIN users lb    ON lb.user_id = p.listed_by_user_id
          WHERE " . ($role === 'Owner' ? 'p.owner_id = ?' : 'p.agent_id = ?') . "
          ORDER BY p.property_id DESC";
 
@@ -75,7 +110,7 @@ require_once __DIR__ . '/header.php';
             My Properties <span class="eh-page-count">(<?= count($properties) ?>)</span>
         </h1>
     </div>
-    <a href="<?= e($formUrl) ?>" class="btn btn-primary btn-sm">
+    <a href="<?= e($newUrl) ?>" class="btn btn-primary btn-sm">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
             <line x1="12" y1="5" x2="12" y2="19"></line>
             <line x1="5" y1="12" x2="19" y2="12"></line>
@@ -94,7 +129,7 @@ require_once __DIR__ . '/header.php';
         </div>
         <h2 class="h6 fw-semibold mb-1">No Properties Yet</h2>
         <p class="small eh-muted mb-3">Add your first listing. An Admin will review it before it goes live.</p>
-        <a href="<?= e($formUrl) ?>" class="btn btn-primary btn-sm">Add New Property</a>
+        <a href="<?= e($newUrl) ?>" class="btn btn-primary btn-sm">Add New Property</a>
     </div>
 <?php else: ?>
     <div class="row g-3">
@@ -123,13 +158,42 @@ require_once __DIR__ . '/header.php';
                             <span class="eh-chip"><?= (int) $prop['bedrooms'] ?> Beds</span>
                         <?php endif; ?>
                         <span class="eh-chip"><?= number_format((float) $prop['area_sqft']) ?> sq.ft</span>
+                        <?php if (!empty($prop['listed_by_user_id'])): ?>
+                            <span class="eh-chip" style="background: rgba(22,119,255,0.12); color: var(--eh-accent);">
+                                Listed by <?= $prop['listed_by_role'] === 'Agent' ? 'agent' : 'admin' ?> for owner
+                            </span>
+                        <?php endif; ?>
                     </div>
+
+                    <?php if ($role === 'Owner' && !empty($prop['listed_by_user_id']) && (int) $prop['owner_confirmed'] === 0): ?>
+                        <div class="eh-panel p-2 mt-2">
+                            <div class="small fw-semibold mb-1">Confirm this listing</div>
+                            <div class="small eh-muted mb-2">
+                                <?= e($prop['listed_by_name'] ?? 'An agent') ?> listed this property for you. Confirm it or send a dispute to the admin.
+                            </div>
+                            <div class="d-flex gap-2">
+                                <form method="POST" action="<?= e($listUrl) ?>" class="m-0">
+                                    <?= csrf_field() ?>
+                                    <input type="hidden" name="action" value="confirm_owner">
+                                    <input type="hidden" name="property_id" value="<?= (int) $prop['property_id'] ?>">
+                                    <button type="submit" class="btn btn-primary btn-sm">Confirm</button>
+                                </form>
+                                <form method="POST" action="<?= e($listUrl) ?>" class="m-0"
+                                      onsubmit="return confirm('Send a dispute about this listing to the admin?');">
+                                    <?= csrf_field() ?>
+                                    <input type="hidden" name="action" value="dispute_owner">
+                                    <input type="hidden" name="property_id" value="<?= (int) $prop['property_id'] ?>">
+                                    <button type="submit" class="btn btn-secondary btn-sm">Dispute</button>
+                                </form>
+                            </div>
+                        </div>
+                    <?php endif; ?>
 
                     <div class="eh-property-footer">
                         <div class="eh-property-price">
                             <?= e(money($prop['price'])) ?><?php if ($isRent): ?><small>/month</small><?php endif; ?>
                         </div>
-                        <span class="eh-badge <?= e(status_badge_class($prop['status'])) ?>"><?= e($prop['status']) ?></span>
+                        <?= status_badge((string) $prop['status']) ?>
                     </div>
 
                     <div class="d-flex gap-2 mt-3">

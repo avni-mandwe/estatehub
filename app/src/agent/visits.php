@@ -26,7 +26,8 @@ if (is_post()) {
 }
 
 $stmt = $pdo->prepare(
-    "SELECT s.visit_id, s.property_id, s.visit_datetime, s.status,
+    "SELECT s.visit_id, s.property_id, s.client_id, s.visit_datetime, s.status,
+            s.booked_by_user_id, s.booked_by_role, bu.name AS booked_by_name,
             p.title, l.locality_name, c.city_name, u.name AS client_name
        FROM site_visits s
        JOIN properties p ON p.property_id = s.property_id
@@ -35,6 +36,7 @@ $stmt = $pdo->prepare(
        JOIN cities c     ON c.city_id = pc.city_id
        JOIN clients cl   ON cl.client_id = s.client_id
        JOIN users u      ON u.user_id = cl.user_id
+       LEFT JOIN users bu ON bu.user_id = s.booked_by_user_id
       WHERE s.agent_id = ?
       ORDER BY s.visit_datetime DESC"
 );
@@ -51,7 +53,10 @@ require_once __DIR__ . '/../includes/header.php';
         <h1 class="eh-page-title">Visit Schedule <span class="eh-page-count">(<?= count($visits) ?>)</span></h1>
         <div class="small eh-muted">Mark visits Completed or Cancelled.</div>
     </div>
-    <a href="<?= e(base_url('agent/properties.php')) ?>" class="btn btn-secondary btn-sm">My Properties</a>
+    <div class="d-flex gap-2">
+        <a href="<?= e(base_url('visits/book.php')) ?>" class="btn btn-primary btn-sm">Book a Visit</a>
+        <a href="<?= e(base_url('agent/properties.php')) ?>" class="btn btn-secondary btn-sm">My Properties</a>
+    </div>
 </div>
 
 <?php if ($visits === []): ?>
@@ -83,7 +88,12 @@ require_once __DIR__ . '/../includes/header.php';
                                 </a>
                                 <div class="small eh-muted"><?= e($visit['locality_name'] . ', ' . $visit['city_name']) ?></div>
                             </td>
-                            <td class="small"><?= e($visit['client_name']) ?></td>
+                            <td class="small">
+                                <?= e($visit['client_name']) ?>
+                                <div class="eh-muted">
+                                    Booked by <?= e($visit['booked_by_role'] ?: 'Client') ?><?= $visit['booked_by_name'] ? ' (' . e($visit['booked_by_name']) . ')' : '' ?>, for client <?= e($visit['client_name']) ?>
+                                </div>
+                            </td>
                             <td class="small"><?= e(date('d M Y, g:i A', strtotime((string) $visit['visit_datetime']))) ?></td>
                             <td><span class="eh-badge <?= e(status_badge_class($visit['status'])) ?>"><?= e($visit['status']) ?></span></td>
                             <td class="text-end">
@@ -102,6 +112,9 @@ require_once __DIR__ . '/../includes/header.php';
                                             <button type="submit" class="btn btn-secondary btn-sm">Cancelled</button>
                                         </form>
                                     </div>
+                                <?php elseif ($visit['status'] === 'Cancelled'): ?>
+                                    <a class="btn btn-secondary btn-sm"
+                                       href="<?= e(base_url('visits/book.php?property_id=' . (int) $visit['property_id'] . '&client_id=' . (int) $visit['client_id'])) ?>">Rebook</a>
                                 <?php endif; ?>
                             </td>
                         </tr>

@@ -41,7 +41,7 @@ try {
     $check->execute([$propertyId]);
     if ((int) $check->fetchColumn() === 0) {
         http_response_code(404);
-        echo json_encode(['ok' => false, 'message' => 'This property is not open for inquiries.']);
+        echo json_encode(['ok' => false, 'message' => 'This property is no longer available for inquiries.']);
         exit;
     }
 

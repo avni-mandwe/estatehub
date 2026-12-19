@@ -47,7 +47,7 @@ try {
 
     if ($property === false || $property['status'] !== 'Available') {
         http_response_code(404);
-        echo json_encode(['ok' => false, 'message' => 'This property is not open for visits.']);
+        echo json_encode(['ok' => false, 'message' => 'This property is no longer available for visits.']);
         exit;
     }
     if ($property['agent_id'] === null) {

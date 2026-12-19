@@ -7,13 +7,15 @@ require_once __DIR__ . '/includes/auth.php';
 $pdo = require __DIR__ . '/config/db.php';
 
 $propertyId = max(0, (int) ($_GET['id'] ?? 0));
+$isPrint    = isset($_GET['print']);
 $user       = current_user();
 $role       = $user['role'] ?? 'Guest';
 
 $stmt = $pdo->prepare(
     'SELECT p.*, t.type_name, l.locality_name, l.pincode,
             pc.city_id, c.city_name, c.state,
-            COALESCE(u.name, \'\') AS agent_name
+            COALESCE(u.name, \'\') AS agent_name,
+            ou.name AS owner_name, ou.phone AS owner_phone
        FROM properties p
        JOIN property_types t ON t.type_id = p.type_id
        JOIN localities l     ON l.locality_id = p.locality_id
@@ -21,6 +23,8 @@ $stmt = $pdo->prepare(
        JOIN cities c         ON c.city_id = pc.city_id
        LEFT JOIN agents a    ON a.agent_id = p.agent_id
        LEFT JOIN users u     ON u.user_id = a.user_id
+       JOIN owners o         ON o.owner_id = p.owner_id
+       JOIN users ou         ON ou.user_id = o.user_id
       WHERE p.property_id = ? LIMIT 1'
 );
 $stmt->execute([$propertyId]);
@@ -28,6 +32,7 @@ $property = $stmt->fetch();
 
 $canPreview = $property !== false && (
     $property['status'] === 'Available'
+    || in_array($property['status'], ['Sold', 'Rented'], true)
     || ($role === 'Owner' && (int) $property['owner_id'] === (int) ($user['owner_id'] ?? 0))
     || ($role === 'Agent' && (int) $property['agent_id'] === (int) ($user['agent_id'] ?? 0))
     || $role === 'Admin'
@@ -103,14 +108,60 @@ $historyStmt = $pdo->prepare(
 );
 $historyStmt->execute([$propertyId]);
 $priceHistory = $historyStmt->fetchAll();
+
+$statusStmt = $pdo->prepare(
+    "SELECT old_value, new_value, changed_at
+       FROM audit_log
+      WHERE table_name = 'properties' AND record_id = ? AND action = 'STATUS_CHANGE'
+      ORDER BY changed_at ASC, log_id ASC"
+);
+$statusStmt->execute([$propertyId]);
+$statusHistory = $statusStmt->fetchAll();
+
+$isUnavailable = in_array($property['status'], ['Sold', 'Rented'], true);
+$canSeeOwnerContact = $isPrint && (
+    $role === 'Admin'
+    || ($role === 'Owner' && (int) $property['owner_id'] === (int) ($user['owner_id'] ?? 0))
+    || ($role === 'Agent' && (int) $property['agent_id'] === (int) ($user['agent_id'] ?? 0))
+);
+$similar = [];
+if ($isUnavailable) {
+    $price = (float) $property['price'];
+    $low = $price * 0.8;
+    $high = $price * 1.2;
+    $simStmt = $pdo->prepare(
+        "SELECT p.property_id, p.title, p.price, p.listing_type, p.bedrooms, p.area_sqft, p.status,
+                t.type_name, l.locality_name, c.city_name,
+                COALESCE(
+                    (SELECT pi.file_path FROM property_images pi
+                      WHERE pi.property_id = p.property_id
+                      ORDER BY pi.is_cover DESC, pi.image_id ASC LIMIT 1),
+                    'assets/img/sample-sale.svg'
+                ) AS cover_image
+           FROM properties p
+           JOIN property_types t ON t.type_id = p.type_id
+           JOIN localities l     ON l.locality_id = p.locality_id
+           JOIN pincodes pc      ON pc.pincode = l.pincode
+           JOIN cities c         ON c.city_id = pc.city_id
+          WHERE p.status = 'Available'
+            AND p.property_id <> ?
+            AND (p.locality_id = ? OR p.type_id = ?)
+            AND p.price BETWEEN ? AND ?
+          ORDER BY (p.locality_id = ?) DESC, ABS(p.price - ?) ASC
+          LIMIT 3"
+    );
+    $simStmt->execute([$propertyId, $property['locality_id'], $property['type_id'], $low, $high, $property['locality_id'], $price]);
+    $similar = $simStmt->fetchAll();
+}
+
 $loginUrl  = base_url('auth/login.php') . '?next=' . rawurlencode('/property.php?id=' . $propertyId);
 
-$pageTitle = (string) $property['title'];
+$pageTitle = $isPrint ? 'Property sheet: ' . $property['title'] : (string) $property['title'];
 $activeNav = 'search';
 require_once __DIR__ . '/includes/header.php';
 ?>
 
-<div class="eh-page-header">
+<div class="eh-page-header<?= $isPrint ? ' eh-no-print' : '' ?>">
     <div>
         <h1 class="eh-page-title"><?= e($property['title']) ?></h1>
         <div class="small eh-muted"><?= e($property['locality_name'] . ', ' . $property['city_name'] . ' — ' . $property['pincode']) ?></div>
@@ -119,12 +170,20 @@ require_once __DIR__ . '/includes/header.php';
         <span class="eh-badge <?= $property['listing_type'] === 'Sale' ? 'eh-badge-sale' : 'eh-badge-rent' ?>">
             <?= $isRent ? 'For Rent' : 'For Sale' ?>
         </span>
-        <?php if ($property['status'] !== 'Available'): ?>
-            <span class="eh-badge <?= e(status_badge_class((string) $property['status'])) ?>"><?= e($property['status']) ?></span>
-        <?php endif; ?>
+        <?= status_badge((string) $property['status']) ?>
         <a href="<?= e(base_url('search.php')) ?>" class="btn btn-secondary btn-sm">Back to Search</a>
     </div>
 </div>
+
+<?php if ($isUnavailable): ?>
+    <div class="eh-card eh-card-pad mb-3" style="border-left: 4px solid <?= $property['status'] === 'Sold' ? 'var(--eh-danger)' : '#6D28D9' ?>;">
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <h2 class="h6 fw-semibold mb-0">This property is no longer available</h2>
+            <?= status_badge((string) $property['status']) ?>
+        </div>
+        <p class="small eh-muted mb-0 mt-1">Inquiry, site visits and compare are closed for this listing. Similar Available properties are shown below.</p>
+    </div>
+<?php endif; ?>
 
 <div class="row g-3">
     <div class="col-lg-8">
@@ -235,12 +294,28 @@ require_once __DIR__ . '/includes/header.php';
             </div>
         <?php endif; ?>
 
-        <div class="eh-card eh-card-pad">
+        <div class="eh-card eh-card-pad mb-3">
             <h2 class="h6 fw-semibold mb-1">Price history</h2>
             <?php if ($priceHistory === []): ?>
                 <p class="small eh-muted mb-0">No price changes recorded for this property.</p>
             <?php else: ?>
                 <div style="height: 240px;"><canvas id="priceHistoryChart" aria-label="Price history line chart" role="img"></canvas></div>
+            <?php endif; ?>
+        </div>
+
+        <div class="eh-card eh-card-pad">
+            <h2 class="h6 fw-semibold mb-1">Status timeline</h2>
+            <?php if ($statusHistory === []): ?>
+                <p class="small eh-muted mb-0">No status changes recorded yet.</p>
+            <?php else: ?>
+                <ul class="eh-status-timeline mt-2">
+                    <?php foreach ($statusHistory as $row): ?>
+                        <li>
+                            <div class="small fw-semibold"><?= e((string) $row['old_value']) ?> &rarr; <?= e((string) $row['new_value']) ?></div>
+                            <div class="eh-timeline-when"><?= e(date('d M Y, h:i A', strtotime((string) $row['changed_at']))) ?></div>
+                        </li>
+                    <?php endforeach; ?>
+                </ul>
             <?php endif; ?>
         </div>
     </div>
@@ -249,6 +324,9 @@ require_once __DIR__ . '/includes/header.php';
         <div class="eh-card eh-card-pad mb-3">
             <h2 class="h6 fw-semibold mb-2">Listed by</h2>
             <div class="small mb-1"><strong>Agent:</strong> <?= $property['agent_name'] !== '' ? e($property['agent_name']) : 'Not assigned yet' ?></div>
+            <?php if ($canSeeOwnerContact): ?>
+                <div class="small mb-1"><strong>Owner:</strong> <?= e($property['owner_name']) ?><?= $property['owner_phone'] ? ' · ' . e($property['owner_phone']) : '' ?></div>
+            <?php endif; ?>
             <div class="small eh-muted mb-3"><?= e($property['city_name'] . ', ' . $property['state']) ?></div>
 
             <button type="button" class="btn btn-primary w-100 mb-2 fav-btn<?= $isFav ? ' is-favorited' : '' ?>"
@@ -259,20 +337,69 @@ require_once __DIR__ . '/includes/header.php';
                 <span id="favLabel"><?= $isFav ? 'Saved to favorites' : 'Add to favorites' ?></span>
             </button>
 
-            <?php if ($isClient): ?>
+            <?php if ($isUnavailable): ?>
+                <button type="button" class="btn btn-secondary w-100 mb-2" disabled>Send inquiry</button>
+                <button type="button" class="btn btn-secondary w-100 mb-2" disabled>Book visit</button>
+                <button type="button" class="btn btn-secondary w-100" disabled>Compare</button>
+                <div class="small eh-muted mt-2 text-center">This property is <?= e($property['status']) ?>.</div>
+            <?php elseif ($isClient): ?>
                 <button type="button" class="btn btn-secondary w-100 mb-2" data-bs-toggle="modal" data-bs-target="#inquiryModal">Send inquiry</button>
                 <?php if ($hasAgent): ?>
                     <button type="button" class="btn btn-secondary w-100" data-bs-toggle="modal" data-bs-target="#visitModal">Book visit</button>
                 <?php else: ?>
                     <button type="button" class="btn btn-secondary w-100" disabled>No agent assigned yet</button>
                 <?php endif; ?>
+                <button type="button" class="btn btn-secondary w-100 mt-2" id="compareAdd">Compare</button>
             <?php else: ?>
                 <a href="<?= e($loginUrl) ?>" class="btn btn-secondary w-100 mb-2">Sign in to send an inquiry</a>
-                <a href="<?= e($loginUrl) ?>" class="btn btn-secondary w-100">Sign in to book a visit</a>
+                <a href="<?= e($loginUrl) ?>" class="btn btn-secondary w-100 mb-2">Sign in to book a visit</a>
+                <a href="<?= e(base_url('compare.php?ids=' . $propertyId)) ?>" class="btn btn-secondary w-100">Compare</a>
             <?php endif; ?>
         </div>
     </div>
 </div>
+
+<?php if ($isUnavailable): ?>
+    <div class="mt-4">
+        <div class="d-flex align-items-center justify-content-between gap-2 mb-3">
+            <h2 class="h6 fw-semibold mb-0">Similar Available properties</h2>
+            <a href="<?= e(base_url('search.php?locality_id=' . (int) $property['locality_id'] . '&type_id=' . (int) $property['type_id'])) ?>" class="btn btn-secondary btn-sm">See all</a>
+        </div>
+        <?php if ($similar === []): ?>
+            <div class="eh-card eh-card-pad small eh-muted">No similar Available properties right now.</div>
+        <?php else: ?>
+            <div class="row g-3">
+                <?php foreach ($similar as $prop): ?>
+                    <div class="col-md-6 col-xl-4">
+                        <article class="eh-property-card">
+                            <div class="eh-property-media">
+                                <a href="<?= e(base_url('property.php?id=' . (int) $prop['property_id'])) ?>">
+                                    <img src="<?= e(base_url($prop['cover_image'])) ?>" alt="<?= e($prop['title']) ?>" loading="lazy">
+                                </a>
+                                <span class="eh-listing-badge"><?= $prop['listing_type'] === 'Rent' ? 'For Rent' : 'For Sale' ?></span>
+                            </div>
+                            <a href="<?= e(base_url('property.php?id=' . (int) $prop['property_id'])) ?>" class="text-decoration-none">
+                                <h3 class="eh-property-title"><?= e($prop['title']) ?></h3>
+                            </a>
+                            <div class="eh-property-locality">
+                                <span><?= e($prop['locality_name'] . ', ' . $prop['city_name']) ?></span>
+                            </div>
+                            <div class="eh-chips-row">
+                                <span class="eh-chip"><?= e($prop['type_name']) ?></span>
+                                <?= status_badge((string) $prop['status']) ?>
+                            </div>
+                            <div class="eh-property-footer">
+                                <div class="eh-property-price">
+                                    <?= e(money($prop['price'])) ?><?php if ($prop['listing_type'] === 'Rent'): ?><small>/month</small><?php endif; ?>
+                                </div>
+                            </div>
+                        </article>
+                    </div>
+                <?php endforeach; ?>
+            </div>
+        <?php endif; ?>
+    </div>
+<?php endif; ?>
 
 <?php if ($isClient): ?>
     <div class="modal fade" id="inquiryModal" tabindex="-1" aria-labelledby="inquiryModalLabel" aria-hidden="true">
@@ -325,6 +452,22 @@ require_once __DIR__ . '/includes/header.php';
         var favUrl = <?= json_encode(base_url('api/favorite_toggle.php')) ?>;
         var inquiryUrl = <?= json_encode(base_url('api/inquiry_submit.php')) ?>;
         var visitUrl = <?= json_encode(base_url('api/visit_book.php')) ?>;
+        var compareUrl = <?= json_encode(base_url('compare.php')) ?>;
+
+        $('#compareAdd').on('click', function () {
+            var list = [];
+            try { list = JSON.parse(localStorage.getItem('eh_compare') || '[]'); } catch (e) { list = []; }
+            if (!Array.isArray(list)) { list = []; }
+            if (!list.some(function (item) { return String(item.id) === String(propertyId); })) {
+                if (list.length >= 3) {
+                    ehToast('You can compare up to 3 properties. Remove one first.', 'warning');
+                    return;
+                }
+                list.push({ id: propertyId, title: <?= json_encode($property['title']) ?> });
+            }
+            localStorage.setItem('eh_compare', JSON.stringify(list));
+            window.location.href = compareUrl + '?ids=' + list.map(function (item) { return item.id; }).join(',');
+        });
 
         $('#favButton').on('click', function () {
             var btn = $(this);
@@ -497,5 +640,9 @@ $extraFooterHtml = <<<HTML
 })();
 </script>
 HTML;
+
+if ($isPrint) {
+    $extraFooterHtml .= "\n<script>window.addEventListener('load', function () { window.print(); });</script>";
+}
 
 require_once __DIR__ . '/includes/footer.php'; ?>
